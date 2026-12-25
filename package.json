@@ -1,0 +1,11 @@
+{
+  "name": "zombiebomber",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Co-op first person zombie city defense, in the browser",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>ZombieBomber</title>
+<meta name="description" content="Co-op first person zombie city defense. Hold the line, fly the strikes, save the city.">
+<meta name="theme-color" content="#04070b">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2304070b'/%3E%3Cpath d='M16 2v28M2 16h28' stroke='%234db4ff' stroke-width='1.5'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%235dff3a'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.min.js" } }</script>
+<link rel="modulepreload" href="vendor/three.min.js">
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="ov"></canvas>
+<canvas id="map"></canvas>
+
+<div id="hud" hidden>
+  <div id="front"><div id="frontName"></div><div id="pts"></div><div id="wave"></div></div>
+  <div id="civ"><div><b id="savedN">0</b><span>evacuated</span></div><div><b id="riskN">0</b><span>still inside</span></div><div class="bad"><b id="lostN">0</b><span>lost</span></div></div>
+  <div id="feed"></div>
+  <div id="banner"><b></b><span></span></div>
+  <div id="bl"><canvas id="radar" width="220" height="220"></canvas><div id="vit"><div id="who"></div><div id="hpbar"><i></i></div><div id="hpn"></div></div></div>
+  <div id="br"><div id="gunName"></div><div id="ammo"><b></b><span></span></div><div id="nades"></div></div>
+  <div id="strikes"></div>
+  <div id="hint"></div>
+</div>
+
+<div id="maphead" hidden><h2>Recon</h2><p id="mapmsg"></p><div id="mapstrikes"></div><button id="mapback" class="ghost">Back to your soldier</button></div>
+<div id="air" hidden><div id="airname"></div><div id="airstats"></div><div id="airhelp"></div></div>
+
+<div id="touch" hidden>
+  <div id="stick"><i></i></div>
+  <button data-t="fire">Fire</button><button data-t="aim">Aim</button><button data-t="jump">Jump</button><button data-t="duck">Slide</button><button data-t="reload">Reload</button><button data-t="nade">Bomb</button><button data-t="swap">Swap</button><button data-t="map">Map</button>
+</div>
+
+<section id="menu" class="screen">
+  <div class="brand"><h1>ZombieBomber</h1><p>Five districts. Ninety-six thousand people. One long night.</p></div>
+  <div class="col">
+    <label class="field"><span>Your name</span><input id="name" maxlength="16" autocomplete="off" spellcheck="false"></label>
+    <button id="solo" class="big">Play solo</button>
+    <button id="host" class="big">Host co-op</button>
+    <form id="joinform"><input id="code" maxlength="5" placeholder="Code" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Game code"><button class="big">Join</button></form>
+    <p id="menumsg" role="status"></p>
+    <button id="opts" class="ghost">Settings</button>
+  </div>
+</section>
+
+<section id="armory" class="screen" hidden>
+  <header><h2>Armory</h2><nav id="classes"></nav></header>
+  <div id="loadout"></div>
+  <div id="gunstage"><div id="guntitle"></div><div id="stats"></div></div>
+  <aside><h3>Perks <small id="perkn"></small></h3><div id="perks"></div></aside>
+  <footer><div id="squad"></div><div id="diff"></div><button id="deploy" class="big">Start mission</button></footer>
+</section>
+
+<section id="pause" class="screen" hidden>
+  <div class="panel"><h2 id="pausetitle">Paused</h2>
+    <button id="resume" class="big">Resume</button>
+    <div id="settings">
+      <label><span>Mouse speed</span><input type="range" id="sens" min="0.2" max="3" step="0.05"></label>
+      <label><span>Field of view</span><input type="range" id="fov" min="65" max="110" step="1"></label>
+      <label><span>Volume</span><input type="range" id="vol" min="0" max="1" step="0.05"></label>
+      <label><span>Graphics</span><select id="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+    </div>
+    <dl id="keys"><dt>W A S D</dt><dd>Move</dd><dt>Space</dt><dd>Jump</dd><dt>Shift or C</dt><dd>Crouch, slide at speed</dd><dt>M or Tab</dt><dd>Recon map</dd><dt>3 4 5</dt><dd>Fly a strike</dd><dt>G</dt><dd>Grenade</dd><dt>Q or 1 2</dt><dd>Swap gun</dd><dt>R</dt><dd>Reload</dd></dl>
+    <button id="quit" class="ghost">Leave mission</button></div>
+</section>
+
+<section id="over" class="screen" hidden><div class="panel"><h2 id="ovt"></h2><p id="ovd"></p><div id="ovs"></div><table id="ovp"></table><button id="again" class="big">Run it again</button><button id="tomenu" class="ghost">Main menu</button></div></section>
+<div id="load"><b>ZombieBomber</b><span>Building the city</span></div>
+<script type="module" src="src/client/main.js"></script>
+</body>
+</html>

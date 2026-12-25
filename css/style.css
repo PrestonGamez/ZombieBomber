@@ -1,0 +1,76 @@
+@font-face { font-family: Michroma; src: url(../vendor/michroma-latin-400-normal.woff2) format('woff2'); font-display: block; }
+@font-face { font-family: Rajdhani; font-weight: 500; src: url(../vendor/rajdhani-latin-500-normal.woff2) format('woff2'); font-display: block; }
+@font-face { font-family: Rajdhani; font-weight: 700; src: url(../vendor/rajdhani-latin-700-normal.woff2) format('woff2'); font-display: block; }
+:root { --ink: #04070b; --panel: rgba(5, 11, 18, .84); --line: rgba(120, 190, 245, .3); --blue: #4db4ff; --pale: #cfe7fb; --dim: #9dbbd4; --green: #5dff3a; --red: #ff5a4a; --amber: #ffb52e; }
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; overflow: hidden; background: var(--ink); color: var(--pale); font: 500 17px/1.3 Rajdhani, sans-serif; -webkit-user-select: none; user-select: none; touch-action: none; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#ov { pointer-events: none; }
+#map { display: none; cursor: crosshair; }
+h1, h2, h3 { font-family: Michroma, sans-serif; font-weight: 400; text-wrap: balance; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; background: rgba(20, 46, 72, .5); border: 1px solid var(--line); padding: 9px 16px; font-weight: 700; transition: background .12s, border-color .12s; }
+button:hover:not(:disabled) { background: rgba(50, 130, 205, .5); border-color: var(--blue); }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.big { background: #1377cf; border-color: #6cc0ff; color: #fff; font-size: 20px; padding: 12px 20px; }
+.big:hover:not(:disabled) { background: #2a93f0; }
+.ghost { background: none; border-color: transparent; color: var(--dim); }
+.screen { position: fixed; inset: 0; z-index: 20; }
+#load { position: fixed; inset: 0; z-index: 50; display: grid; place-content: center; justify-items: center; gap: 12px; background: var(--ink); transition: opacity .5s; }
+#load b { font: 400 clamp(22px, 4vw, 44px) Michroma; color: #fff; } #load span { color: var(--blue); }
+
+#menu { display: grid; grid-template-columns: minmax(0, 1fr) min(360px, 100%); align-items: end; gap: 40px; padding: clamp(20px, 6vw, 84px); background: linear-gradient(90deg, rgba(4, 7, 11, .3), rgba(4, 7, 11, .0) 45%, rgba(4, 7, 11, .72)); }
+.brand h1 { font-size: clamp(26px, 4.7vw, 76px); line-height: 1; color: #fff; text-shadow: 0 0 34px rgba(50, 150, 255, .7); }
+.brand p { margin-top: 18px; font-size: clamp(17px, 1.6vw, 23px); }
+.col { display: grid; gap: 11px; }
+.field span { display: block; color: var(--dim); font-size: 15px; }
+input:not([type=range]), select { width: 100%; background: rgba(4, 10, 17, .8); border: 1px solid var(--line); padding: 11px 13px; font-weight: 700; font-size: 19px; user-select: text; -webkit-user-select: text; }
+#joinform { display: grid; grid-template-columns: 1fr auto; gap: 8px; } #code { text-transform: uppercase; font-family: Michroma; font-size: 17px; letter-spacing: .12em; }
+#menumsg { min-height: 23px; color: var(--amber); }
+
+#armory { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(270px, 330px) minmax(0, 1fr) minmax(250px, 310px); gap: 14px 22px; padding: 22px 28px; background: radial-gradient(ellipse at 50% 46%, rgba(10, 45, 82, .22), rgba(3, 6, 10, .9) 72%); }
+#armory header { grid-column: 1 / -1; display: flex; align-items: center; gap: 26px; flex-wrap: wrap; } #armory h2 { font-size: 24px; color: #fff; }
+#classes { display: flex; gap: 6px; flex-wrap: wrap; } .on { background: #1377cf !important; border-color: #8fd0ff !important; color: #fff; }
+#loadout, #armory aside { overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--line) transparent; touch-action: pan-y; }
+#loadout h3, aside h3 { font-size: 13px; color: var(--blue); margin: 14px 0 7px; } #loadout h3:first-child, aside h3:first-child { margin-top: 0; } h3 small { font: 500 15px Rajdhani; color: var(--dim); }
+.pick { display: block; width: 100%; text-align: left; padding: 7px 12px; margin-bottom: 5px; line-height: 1.15; } .pick span { display: block; font-weight: 500; font-size: 15px; color: var(--dim); } .pick.on span { color: #d5ecff; }
+.duo { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; } .duo .pick { margin: 0; }
+#gunstage { position: relative; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; align-items: center; } #guntitle { text-align: center; font: 400 clamp(20px, 2.6vw, 34px) Michroma; color: #fff; } #guntitle span { display: block; font: 500 18px Rajdhani; color: var(--dim); }
+#stats { width: min(460px, 100%); display: grid; grid-template-columns: auto 1fr 52px; gap: 6px 12px; align-items: center; } #stats i { height: 6px; background: rgba(255, 255, 255, .1); position: relative; } #stats i b { position: absolute; inset: 0 auto 0 0; background: var(--blue); } #stats em { font-style: normal; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+#armory footer { grid-column: 1 / -1; display: flex; gap: 16px 24px; align-items: center; justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 14px; }
+#squad { margin-right: auto; } #squad b { font: 400 25px Michroma; color: #fff; letter-spacing: .14em; margin: 0 10px; user-select: text; -webkit-user-select: text; } #squad p { color: var(--dim); } #diff { display: flex; gap: 5px; }
+
+.panel { width: min(480px, 92vw); max-height: 94vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); padding: 26px; display: grid; gap: 13px; } #pause, #over { display: grid; place-items: center; background: rgba(2, 5, 9, .6); } .panel h2 { color: #fff; font-size: 23px; }
+#settings { display: grid; gap: 9px; } #settings label { display: grid; grid-template-columns: 120px 1fr; align-items: center; } input[type=range] { accent-color: var(--blue); width: 100%; }
+#keys { display: grid; grid-template-columns: auto 1fr; gap: 2px 16px; font-size: 16px; } dt { color: #fff; font-weight: 700; } dd { color: var(--dim); }
+#ovs { display: flex; gap: 26px; } #ovs b { display: block; font: 400 26px Michroma; color: #fff; } #ovs .bad b { color: var(--red); } #ovp { border-collapse: collapse; width: 100%; } #ovp td, #ovp th { text-align: right; padding: 4px 0; font-weight: 500; } #ovp th { color: var(--dim); } #ovp td:first-child, #ovp th:first-child { text-align: left; }
+
+#hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; text-shadow: 0 1px 4px rgba(0, 0, 0, .85); }
+#front { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); text-align: center; } #frontName { font: 400 13px Michroma; color: #fff; margin-bottom: 7px; } #pts { display: flex; gap: 5px; justify-content: center; }
+.pt { width: 176px; white-space: nowrap; background: var(--panel); border: 1px solid var(--line); padding: 4px 8px 6px; font-weight: 700; font-size: 15px; text-align: left; } .pt small { float: right; font-weight: 500; font-size: 14px; color: var(--dim); } .pt i { display: block; height: 4px; margin-top: 3px; background: rgba(255, 255, 255, .13); } .pt i b { display: block; height: 100%; background: var(--blue); } .pt.z { border-color: rgba(93, 255, 58, .45); } .pt.z i b { background: var(--green); } .pt.hot { animation: hot .6s infinite alternate; } @keyframes hot { to { border-color: #fff; } }
+#wave { margin-top: 6px; font-weight: 700; } #wave.surge { color: var(--green); }
+#civ { position: absolute; top: 14px; left: 18px; display: flex; gap: 18px; } #civ b { display: block; font: 400 17px Michroma; color: #fff; font-variant-numeric: tabular-nums; } #civ span { font-size: 14px; color: var(--dim); } #civ .bad b { color: var(--red); }
+#feed { position: absolute; top: 14px; right: 18px; text-align: right; font-weight: 700; font-size: 16px; } #feed div { animation: out 5s forwards; } @keyframes out { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+#banner { position: absolute; top: 21%; left: 0; right: 0; text-align: center; opacity: 0; transition: opacity .25s; } #banner.show { opacity: 1; } #banner b { display: block; font: 400 clamp(19px, 2.7vw, 36px) Michroma; color: #fff; text-shadow: 0 0 26px var(--glow, #1f8dff), 0 2px 6px #000; } #banner span { font-size: 20px; }
+#bl { position: absolute; left: 18px; bottom: 18px; display: flex; gap: 14px; align-items: flex-end; } #radar { position: static; width: 154px; height: 154px; } #who { font: 400 13px Michroma; color: #fff; } #who span { font: 500 16px Rajdhani; color: var(--dim); display: block; } #hpbar { width: 160px; height: 9px; background: rgba(255, 255, 255, .14); margin: 6px 0 2px; } #hpbar i { display: block; height: 100%; background: var(--blue); transition: width .12s; } #hpn { font-weight: 700; font-size: 25px; color: #fff; line-height: 1; }
+#br { position: absolute; right: 18px; bottom: 18px; text-align: right; } #gunName { font: 400 13px Michroma; } #ammo b { font: 400 40px/1.1 Michroma; color: #fff; font-variant-numeric: tabular-nums; } #ammo span { color: var(--dim); font-size: 20px; margin-left: 8px; } #ammo.low b { color: var(--red); } #nades { font-weight: 700; }
+#strikes { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; } .stk { background: var(--panel); border: 1px solid var(--line); padding: 4px 11px 5px; font-weight: 700; font-size: 15px; opacity: .55; min-width: 116px; } .stk small { display: block; font-weight: 500; font-size: 14px; color: var(--dim); } .stk.ok { opacity: 1; border-color: var(--blue); } .stk.ok small { color: var(--amber); } .stk kbd { font: 700 15px Rajdhani; color: var(--blue); margin-right: 5px; }
+#hint { position: absolute; bottom: 86px; left: 0; right: 0; text-align: center; font-weight: 700; }
+
+#maphead { position: fixed; z-index: 12; top: 0; left: 0; right: 0; padding: 14px 24px; display: flex; gap: 8px 22px; align-items: center; flex-wrap: wrap; pointer-events: none; } #maphead h2 { color: #fff; font-size: 20px; } #maphead p { font-size: 18px; margin-right: auto; } #maphead button { pointer-events: auto; } #mapstrikes { display: flex; gap: 6px; } #mapstrikes button { font-size: 15px; padding: 6px 12px; line-height: 1.1; } #mapstrikes small { display: block; font-weight: 500; }
+#air { position: fixed; inset: 0; z-index: 6; pointer-events: none; text-shadow: 0 0 9px #0a6fd0, 0 1px 3px #000; color: #d8efff; } #airname { position: absolute; top: 22px; left: 26px; font: 400 17px Michroma; } #airstats { position: absolute; bottom: 26px; left: 26px; font-size: 20px; font-weight: 700; line-height: 1.35; white-space: pre-line; font-variant-numeric: tabular-nums; } #airhelp { position: absolute; bottom: 26px; right: 26px; text-align: right; white-space: pre-line; }
+
+#touch { position: fixed; inset: 0; z-index: 7; pointer-events: none; } #touch button { position: absolute; pointer-events: auto; width: 68px; height: 68px; border-radius: 50%; padding: 0; font-size: 15px; background: rgba(8, 24, 40, .5); touch-action: none; } #stick { position: absolute; left: 26px; bottom: 190px; width: 128px; height: 128px; border-radius: 50%; border: 1px solid var(--line); background: rgba(8, 24, 40, .35); pointer-events: auto; } #stick i { position: absolute; left: 39px; top: 39px; width: 50px; height: 50px; border-radius: 50%; background: rgba(120, 190, 245, .55); }
+[data-t=fire] { right: 26px; bottom: 150px; width: 90px !important; height: 90px !important; } [data-t=aim] { right: 128px; bottom: 128px; } [data-t=jump] { right: 28px; bottom: 254px; } [data-t=duck] { right: 112px; bottom: 212px; } [data-t=reload] { right: 204px; bottom: 122px; } [data-t=nade] { right: 188px; bottom: 204px; } [data-t=swap] { right: 104px; bottom: 294px; } [data-t=map] { left: 26px; top: 90px; }
+body.touchy #strikes, body.touchy #hint { display: none; }
+
+@media (max-width: 1180px) { .pt { width: 138px; font-size: 13.5px; } .pt small { font-size: 12px; } #civ { gap: 10px; } #civ b { font-size: 14px; } #civ span { font-size: 13px; } #radar { width: 124px; height: 124px; } #hpbar { width: 104px; } .stk { min-width: 0; padding: 4px 8px 5px; font-size: 14px; } .stk small { font-size: 13px; } #mapback { order: -1; padding-left: 0; } #maphead h2 { order: -2; } #maphead { gap: 8px 14px; } #maphead p { font-size: 16px; } #mapstrikes button { font-size: 14px; padding: 5px 8px; } }
+@media (max-width: 900px) {
+  #menu { grid-template-columns: 1fr; align-content: space-between; } #armory { grid-template: auto auto auto auto auto / 1fr; overflow-y: auto; padding: 16px; touch-action: pan-y; } #gunstage { order: -1; grid-row: 2; gap: 150px; } #loadout, #armory aside { overflow: visible; } #armory footer { position: sticky; bottom: -16px; background: var(--ink); padding-bottom: 14px; }
+  #civ { top: 92px; left: 12px; gap: 10px; } #civ b { font-size: 13px; } #feed { top: 134px; } .pt { width: 23vw; font-size: 12px; overflow: hidden; } .pt small { display: none; } #radar { width: 104px; height: 104px; } #hpbar { width: 110px; } #ammo b { font-size: 28px; } #strikes { bottom: 128px; } .stk { min-width: 0; font-size: 13px; }
+}
+body.touchy #civ { display: none; } body.touchy .pt { width: 118px; } body.touchy #bl #radar { width: 88px; height: 88px; } body.touchy #stick { bottom: 118px; }
+@media (max-height: 520px) { #armory { padding: 10px 16px; gap: 8px 16px; } #front { transform: translateX(-50%) scale(.85); transform-origin: top; } #radar { width: 96px; height: 96px; } #touch button { scale: .85; } #maphead { padding: 8px 14px; } #gunstage { gap: 110px; } }
+@media (prefers-reduced-motion: reduce) { .pt.hot { animation: none; border-color: #fff; } }

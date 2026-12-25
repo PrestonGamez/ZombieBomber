@@ -1,0 +1,334 @@
+// Game shell: screens, input, first person play, camera flights and the frame loop.
+import * as THREE from 'three';
+import { WEAPONS, WEAPON_IDS, ATTACHMENTS, PERKS, PERK_SLOTS, CLASSES, POWERS, DIFFICULTY, ZTYPES, LINES, POINTS, GRENADE, BLASTS, SIDEARMS, PLAYER_HP, DEFAULT_LOADOUT, resolveGun, clamp, lerp } from '../shared/config.js';
+import { buildLayout, groundH } from '../shared/layout.js';
+import { CollisionWorld } from '../shared/physics.js';
+import { FLAG } from '../shared/protocol.js';
+import { Gfx, U } from './gfx.js';
+import { buildCity } from './city.js';
+import { Actors, PLAYER_COLORS } from './actors.js';
+import { Ragdoll, RagdollSystem } from './ragdoll.js';
+import { buildGun, worldGuns, gunMaterial, ViewModel } from './guns.js';
+import { FX } from './fx.js';
+import { Sound } from './audio.js';
+import { Mover } from './player.js';
+import { Powers } from './powers.js';
+import { Recon } from './recon.js';
+import { View } from './view.js';
+import { HostNet, GuestNet, explain } from './net.js';
+
+const $ = id => document.getElementById(id), store = { get(k, d) { try { return JSON.parse(localStorage.getItem('zb.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('zb.' + k, JSON.stringify(v)); } catch { /* private mode */ } } };
+const params = new URLSearchParams(location.search), fmt = n => Math.round(n).toLocaleString('en-US');
+const POWER_KEYS = Object.keys(POWERS), ease = t => 1 - Math.pow(1 - t, 4), smooth = t => t * t * (3 - 2 * t);
+
+class Game {
+  constructor() {
+    this.set = { sens: 1, fov: 90, vol: 0.7, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'medium', name: '', diff: 'normal', ...store.get('settings', {}) }; if (params.get('q')) this.set.quality = params.get('q');
+    this.load = { ...DEFAULT_LOADOUT(), ...store.get('loadout', {}) }; this.sane();
+    this.layout = buildLayout(); this.world = new CollisionWorld(this.layout.colliders);
+    this.gfx = new Gfx($('gl'), this.set.quality); this.city = buildCity(this.layout, this.gfx);
+    this.actors = new Actors(this.gfx.scene, worldGuns()); this.rag = new RagdollSystem(this.world, { low: 28, medium: 50, high: 70 }[this.gfx.qName]);
+    this.fx = new FX(this.gfx, this.world, this.layout); this.sound = new Sound(); this.sound.vol = this.set.vol; this.mover = new Mover(this.world); this.vm = new ViewModel(this.gfx); this.powers = new Powers(this); this.view = new View();
+    this.recon = new Recon($('map'), this.layout, { pick: i => this.pickSoldier(i) }); this.ov = $('ov'); this.o2 = this.ov.getContext('2d');
+    this.state = 'menu'; this.time = 0; this.fov = this.set.fov; this.me = -1; this.nades = []; this.globs = []; this.dying = []; this.keys = {}; this.inp = { dx: 0, dy: 0, fire: false, alt: false, wheel: 0 }; this.hitT = 0; this.hurtT = 0; this.dirs = []; this.touch = false;
+    this.preview = new THREE.Group(); this.pvMat = gunMaterial(); this.pvBody = new THREE.Mesh(undefined, this.pvMat); this.pvGlow = new THREE.Mesh(undefined, this.vm.glowMat); this.preview.add(this.pvBody, this.pvGlow); this.preview.visible = false; this.gfx.vm.add(this.preview); this.vm.root.visible = false;
+    this.ui(); this.input(); this.resize(); addEventListener('resize', () => this.resize());
+    this.last = performance.now(); this.loop = this.loop.bind(this); if (!params.has('manual')) requestAnimationFrame(this.loop);
+    $('load').style.opacity = 0; setTimeout(() => $('load').remove(), 600);
+    const j = params.get('join'); if (j) { $('code').value = j.toUpperCase(); $('menumsg').textContent = 'You have been invited. Enter your name and press Join.'; }
+  }
+  sane() { const d = DEFAULT_LOADOUT(), L = this.load; if (!Array.isArray(L.classes) || L.classes.length !== 4) L.classes = d.classes; L.classes.forEach((c, i) => { if (!CLASSES[i].guns.includes(c.gun)) c.gun = d.classes[i].gun; for (const s in ATTACHMENTS) if (!ATTACHMENTS[s][c[s]]) c[s] = d.classes[i][s]; }); if (!SIDEARMS.includes(L.side)) L.side = 'pistol'; L.perks = (L.perks || []).filter(p => PERKS[p]).slice(0, PERK_SLOTS); }
+  save() { store.set('settings', this.set); store.set('loadout', this.load); }
+  resize() { this.gfx.resize(true); const d = Math.min(2, devicePixelRatio || 1); this.ov.width = innerWidth * d; this.ov.height = innerHeight * d; this.od = d; if (this.recon.open) this.recon.resize(); }
+  send(m) { this.net?.send(m); }
+
+  // ---- screens -------------------------------------------------------------------------------
+  ui() {
+    const S = this.set; $('name').value = S.name; const click = (id, fn) => $(id).addEventListener('click', () => { this.sound.start(); this.sound.play('ui'); fn(); });
+    const named = () => { S.name = $('name').value.trim() || 'Survivor'; this.save(); return S.name; };
+    click('solo', () => { named(); this.net = new HostNet(this.cb()); this.code = null; this.openArmory(true); });
+    click('host', async () => { const n = named(); $('menumsg').textContent = 'Opening a lobby'; $('host').disabled = true; this.net = new HostNet(this.cb()); try { this.code = await this.net.open(n); $('menumsg').textContent = ''; this.names = [n]; this.openArmory(true); } catch (e) { $('menumsg').textContent = explain(e); this.net.close(); this.net = null; } $('host').disabled = false; });
+    $('joinform').addEventListener('submit', async e => { e.preventDefault(); this.sound.start(); const c = $('code').value.trim(); if (c.length !== 5) { $('menumsg').textContent = 'Codes are five letters or numbers.'; return; } $('menumsg').textContent = 'Connecting'; this.net = new GuestNet(this.cb()); try { await this.net.join(c, named()); this.code = c.toUpperCase(); $('menumsg').textContent = ''; if (this.state === 'menu') this.openArmory(false); } catch (err) { $('menumsg').textContent = explain(err); this.net?.close(); this.net = null; } });
+    click('opts', () => this.pause(true)); click('resume', () => this.resume()); click('deploy', () => this.deploy()); click('mapback', () => this.closeMap()); click('quit', () => this.quit()); click('tomenu', () => this.quit()); click('again', () => this.send({ t: 'restart' }));
+    for (const [id, k] of [['sens', 'sens'], ['fov', 'fov'], ['vol', 'vol']]) { $(id).value = S[k]; $(id).addEventListener('input', () => { S[k] = +$(id).value; if (k === 'vol') this.sound.setVolume(S.vol); this.save(); }); }
+    $('quality').value = this.gfx.qName; $('quality').addEventListener('change', () => { S.quality = $('quality').value; this.save(); this.gfx.dyn = 1; this.gfx.setQuality(S.quality); });
+    $('strikes').innerHTML = POWER_KEYS.map((k, i) => `<div class="stk" data-k="${k}"><kbd>${i + 3}</kbd>${POWERS[k].name}<small></small></div>`).join('');
+    $('mapstrikes').innerHTML = POWER_KEYS.map(k => `<button data-k="${k}">${POWERS[k].name}<small></small></button>`).join(''); $('mapstrikes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) this.callPower(b.dataset.k); });
+  }
+  cb() { return { onEvent: e => this.event(e), onSnap: b => this.view.push(b, performance.now() / 1000), onLobby: n => { this.names = n; this.squadUi(); }, onStart: () => { this.started = true; this.squadUi(); }, onLost: () => { if (!this.net) return; this.quit(); $('menumsg').textContent = 'Lost the connection to the host.'; } }; }
+  openArmory(host) { this.isHost = host; this.started = false; this.cls = this.cls ?? 0; this.state = 'armory'; $('menu').hidden = true; $('over').hidden = true; $('armory').hidden = false; this.armory(); this.squadUi(); this.save(); }
+  squadUi() {
+    const el = $('squad'); if (!el || $('armory').hidden) return; el.textContent = '';
+    if (this.code) { const p = document.createElement('div'); p.append('Code'); const b = document.createElement('b'); b.textContent = this.code; p.append(b); const c = document.createElement('button'); c.textContent = 'Copy invite link'; c.onclick = async () => { const u = new URL(location.href); u.search = '?join=' + this.code; const br = params.get('broker'); if (br) u.search += '&broker=' + br; try { await navigator.clipboard.writeText(u.href); c.textContent = 'Copied'; } catch { c.textContent = u.href; } }; p.append(c); const l = document.createElement('p'); l.textContent = 'Squad: ' + (this.names || []).join(', '); el.append(p, l); }
+    $('diff').innerHTML = this.isHost ? Object.entries(DIFFICULTY).map(([k, d]) => `<button data-d="${k}" class="${this.set.diff === k ? 'on' : ''}">${d.name}</button>`).join('') : ''; for (const b of $('diff').children) b.onclick = () => { this.set.diff = b.dataset.d; this.save(); this.squadUi(); this.sound.play('ui'); };
+    const d = $('deploy'); d.disabled = !this.isHost && !this.started; d.textContent = this.isHost ? 'Start mission' : this.started ? 'Join mission' : 'Waiting for host';
+  }
+  armory() {
+    const L = this.load, c = L.classes[this.cls], side = this.cls === 4; const id = side ? L.side : c.gun, base = side ? resolveGun(L.side) : resolveGun(c.gun, c, L.perks);
+    $('classes').innerHTML = [...CLASSES.map(k => k.name), 'Sidearm'].map((n, i) => `<button class="${i === this.cls ? 'on' : ''}">${n}</button>`).join(''); [...$('classes').children].forEach((b, i) => { b.onclick = () => { this.cls = i; this.armory(); this.sound.play('ui'); }; });
+    const pick = (slot, k, name, d, on) => `<button class="pick ${on ? 'on' : ''}" data-s="${slot}" data-k="${k}">${name}<span>${d}</span></button>`;
+    const guns = side ? SIDEARMS : CLASSES[this.cls].guns; let h = `<h3>Weapon</h3><div class="duo">${guns.map(g => pick('gun', g, WEAPONS[g].name, WEAPONS[g].kind, g === id)).join('')}</div>`;
+    if (!side) for (const [s, t] of [['optic', 'Optic'], ['muzzle', 'Barrel'], ['mag', 'Magazine'], ['grip', 'Grip']]) h += `<h3>${t}</h3><div class="duo">${Object.entries(ATTACHMENTS[s]).map(([k, a]) => pick(s, k, a.name, a.d, c[s] === k)).join('')}</div>`;
+    const lo = $('loadout'), sc = lo.scrollTop; lo.innerHTML = h; lo.scrollTop = sc; for (const b of lo.querySelectorAll('.pick')) b.onclick = () => { if (b.dataset.s === 'gun') { if (side) L.side = b.dataset.k; else c.gun = b.dataset.k; } else c[b.dataset.s] = b.dataset.k; this.save(); this.armory(); this.sound.play(b.dataset.s === 'gun' ? 'mag' : 'click'); };
+    $('perkn').textContent = `${L.perks.length} of ${PERK_SLOTS}`; $('perks').innerHTML = Object.entries(PERKS).map(([k, p]) => pick('perk', k, p.name, p.d, L.perks.includes(k))).join(''); for (const b of $('perks').children) b.onclick = () => { const k = b.dataset.k; if (L.perks.includes(k)) L.perks = L.perks.filter(p => p !== k); else { if (L.perks.length >= PERK_SLOTS) L.perks.shift(); L.perks.push(k); } this.save(); this.armory(); this.sound.play('ui'); };
+    $('guntitle').innerHTML = `${base.name}<span>${base.kind}</span>`; const row = (n, v, t) => `<div>${n}</div><i><b style="width:${clamp(v, 0.03, 1) * 100}%"></b></i><em>${t}</em>`;
+    $('stats').innerHTML = row('Damage', base.dmg * base.pellets / 230, Math.round(base.dmg * base.pellets)) + row('Fire rate', base.rpm / 1500, base.rpm) + row('Range', base.fall[0] / 200, Math.round(base.fall[0]) + ' m') + row('Control', 1 - base.kick / 0.05, Math.round((1 - base.kick / 0.055) * 100)) + row('Aim speed', 0.1 / base.ads, base.ads.toFixed(2) + ' s') + row('Reload', 1.1 / base.reload, base.reload.toFixed(1) + ' s') + row('Magazine', base.mag / 180, base.mag);
+    const m = buildGun(id, side ? {} : c); this.pvBody.geometry = m.body; this.pvGlow.visible = !!m.glow; if (m.glow) this.pvGlow.geometry = m.glow; m.body.computeBoundingBox(); this.pvBox = m.body.boundingBox; this.pvSpin = 0;
+  }
+  async deploy() {
+    $('armory').hidden = true; this.save(); this.view = new View(); this.me = -1; this.want = null; if (this.isHost && !this.net.running) this.net.start(this.set.name || 'Survivor', this.set.diff); this.send({ t: 'load', perks: this.load.perks });
+    this.intro = true; this.openMap('Pick a blue dot to drop into that soldier.'); this.banner('Hold the line', 'Defend downtown. Take the industrial points to push them back.', '#1f8dff', 5);
+  }
+  quit() { this.powers.end(false); this.net?.close(); this.net = null; this.me = -1; this.state = 'menu'; this.code = null; this.recon.show(false); this.view = new View(); this.rag.list = []; for (const id of ['hud', 'maphead', 'air', 'touch', 'pause', 'over', 'armory']) $(id).hidden = true; $('menu').hidden = false; document.exitPointerLock?.(); this.vm.root.visible = false; }
+  pause(fromMenu) { this.paused = true; $('pause').hidden = false; $('quit').hidden = !!fromMenu; $('pausetitle').textContent = fromMenu ? 'Settings' : this.net && this.names?.length > 1 ? 'Menu' : 'Paused'; $('resume').textContent = fromMenu ? 'Done' : 'Resume'; this.net?.pause(true); this.inp.fire = this.inp.alt = false; this.keys = {}; }
+  resume() { this.paused = false; $('pause').hidden = true; this.net?.pause(false); if (['play', 'fly', 'power'].includes(this.state)) this.lock(); }
+  lock() { if (this.touch) return; const p = $('gl').requestPointerLock?.(); p?.catch?.(() => { this.noLock = true; }); }
+
+  // ---- input ---------------------------------------------------------------------------------
+  input() {
+    const live = () => !this.paused && ['play', 'power'].includes(this.state);
+    addEventListener('keydown', e => {
+      if (e.target.tagName === 'INPUT') return; if (['Tab', 'Space', 'KeyM'].includes(e.code)) e.preventDefault(); if (e.repeat) return; this.keys[e.code] = true;
+      if (e.code === 'Escape') { if (this.state === 'map') this.closeMap(); else if (this.noLock && this.net && !this.paused && this.state !== 'armory') this.pause(); else if (this.paused) this.resume(); return; }
+      if (this.paused) return;
+      if (e.code === 'KeyM' || e.code === 'Tab') { if (this.state === 'play') this.openMap(); else if (this.state === 'map') this.closeMap(); }
+      const n = +(e.code.match(/^Digit(\d)$/)?.[1] || 0); if (this.state === 'power') { this.inp.num = n; return; }
+      if (this.state !== 'play') { if (this.state === 'map' && n >= 3 && n <= 5) this.callPower(POWER_KEYS[n - 3]); return; }
+      if (e.code === 'KeyR') this.reload(); if (e.code === 'KeyG') this.throwNade(); if (e.code === 'KeyQ') this.swap(1 - this.slot); if (n === 1 || n === 2) this.swap(n - 1); if (n >= 3 && n <= 5) this.callPower(POWER_KEYS[n - 3]); if (e.code === 'Space') this.freshJump = true;
+    });
+    addEventListener('keyup', e => { this.keys[e.code] = false; }); addEventListener('blur', () => { this.keys = {}; this.inp.fire = this.inp.alt = false; });
+    addEventListener('mousemove', e => { if (live() && (document.pointerLockElement || this.noLock)) { this.inp.dx += clamp(e.movementX, -400, 400); this.inp.dy += clamp(e.movementY, -400, 400); } });
+    addEventListener('mousedown', e => { if (e.target.closest?.('button, section, #map')) return; if (live() && !document.pointerLockElement && !this.noLock && !this.touch) { this.lock(); return; } if (e.button === 0) { this.inp.fire = true; this.inp.firePressed = true; } if (e.button === 2) { this.inp.alt = true; this.inp.altPressed = true; } });
+    addEventListener('mouseup', e => { if (e.button === 0) this.inp.fire = false; if (e.button === 2) this.inp.alt = false; }); addEventListener('contextmenu', e => e.preventDefault());
+    addEventListener('wheel', e => { if (live()) { this.inp.wheel = Math.sign(e.deltaY); if (this.state === 'play') this.swap(1 - this.slot); } }, { passive: true });
+    document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && !this.noLock && !this.touch && live()) this.pause(); });
+    addEventListener('beforeunload', e => { if (this.net && this.state !== 'armory' && this.state !== 'menu') e.preventDefault(); });
+    // Touch: left stick moves, anywhere else looks
+    addEventListener('touchstart', () => { if (this.touch) return; this.touch = true; document.body.classList.add('touchy'); this.sound.start(); }, { passive: true });
+    const st = $('stick'), k = st.firstElementChild; let sid = null, look = null; this.tv = [0, 0];
+    st.addEventListener('touchstart', e => { sid = e.changedTouches[0].identifier; e.stopPropagation(); });
+    addEventListener('touchstart', e => { if (!live() || e.target.closest('button, #stick')) return; const t = e.changedTouches[0]; look = { id: t.identifier, x: t.clientX, y: t.clientY }; }, { passive: true });
+    addEventListener('touchmove', e => { for (const t of e.changedTouches) { if (t.identifier === sid) { const r = st.getBoundingClientRect(); let x = (t.clientX - r.left - 64) / 50, y = (t.clientY - r.top - 64) / 50; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } this.tv = [x, -y]; k.style.transform = `translate(${x * 40}px,${y * 40}px)`; } else if (look && t.identifier === look.id) { this.inp.dx += (t.clientX - look.x) * 3.2; this.inp.dy += (t.clientY - look.y) * 3.2; look.x = t.clientX; look.y = t.clientY; } } }, { passive: true });
+    addEventListener('touchend', e => { for (const t of e.changedTouches) { if (t.identifier === sid) { sid = null; this.tv = [0, 0]; k.style.transform = ''; } if (look?.id === t.identifier) look = null; } });
+    for (const b of document.querySelectorAll('[data-t]')) { const a = b.dataset.t, dn = v => { if (a === 'fire') { this.inp.fire = v; if (v) this.inp.firePressed = true; } else if (a === 'aim') { if (v) { if (this.state === 'power') { this.inp.alt = this.inp.altPressed = true; setTimeout(() => { this.inp.alt = false; }, 80); } else this.inp.alt = !this.inp.alt; } } else if (a === 'jump') { this.keys.Space = v; if (v) this.freshJump = true; } else if (a === 'duck') this.keys.ShiftLeft = v; else if (v && a === 'reload') this.reload(); else if (v && a === 'nade') this.throwNade(); else if (v && a === 'swap') this.swap(1 - this.slot); else if (v && a === 'map' && this.state === 'play') this.openMap(); }; b.addEventListener('touchstart', e => { e.preventDefault(); dn(true); }); b.addEventListener('touchend', e => { e.preventDefault(); dn(false); }); }
+  }
+
+  // ---- map and the flight between soldiers -----------------------------------------------------
+  openMap(msg) { this.powers.end(); this.state = 'map'; this.recon.view = this.view; this.recon.show(true); $('maphead').hidden = false; $('mapmsg').textContent = msg || 'Pick a blue dot to switch to that soldier.'; $('mapback').hidden = this.me < 0; $('hud').hidden = true; $('touch').hidden = true; this.inp.fire = this.inp.alt = false; this.keys = {}; document.exitPointerLock?.(); this.sound.play('click'); }
+  closeMap() { if (this.me < 0) return; this.state = 'play'; this.recon.show(false); $('maphead').hidden = true; $('hud').hidden = false; $('touch').hidden = !this.touch; this.lock(); }
+  pickSoldier(i) {
+    const s = this.view.soldiers[i]; if (!s || s.hp <= 0 || this.want != null) return; if (i === this.me) { this.closeMap(); return; }
+    if (s.ctrl >= 0) { $('mapmsg').textContent = `${this.view.roster(i)} is taken by ${this.view.name(s.ctrl)}. Pick someone else.`; this.sound.play('click'); return; }
+    this.want = i; this.send({ t: 'poss', id: i }); this.lock(); clearTimeout(this.wantT); this.wantT = setTimeout(() => { this.want = null; }, 3000);
+  }
+  startFlight(m) { // zoom out in steps, slide across the city, zoom back in
+    const cam = this.gfx.camera, from = this.me >= 0 ? new THREE.Vector3(this.mover.x, this.mover.eyeY, this.mover.z) : this.intro ? new THREE.Vector3(0, 300, 250) : cam.position.clone();
+    this.me = m.id; this.want = null; this.state = 'fly'; this.recon.show(false); $('maphead').hidden = true; this.vm.root.visible = false;
+    const to = new THREE.Vector3(m.x, m.y, m.z), d = Math.hypot(to.x - from.x, to.z - from.z), lv = d < 45 ? [24, 74] : [24, 84, 225], q0 = this.intro ? new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)) : cam.quaternion.clone(); this.intro = false; const down = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), K = []; let y0 = from.y;
+    const f = new THREE.Vector3(from.x, 0, from.z), g = new THREE.Vector3(to.x, 0, to.z), base = Math.max(0, to.y);
+    for (const h of lv) { if (h <= y0) continue; K.push({ d: 0.3, hold: 0.13, a: f, b: f, y0, y1: h, q0: K.length ? down : q0, q1: down }); y0 = h; }
+    K.push({ d: 0.55 + Math.min(0.65, d / 420), hold: 0.06, a: f, b: g, y0, y1: Math.max(...lv), q0: down, q1: down, pan: true }); y0 = Math.max(...lv);
+    for (const h of [...lv].reverse().slice(1)) { K.push({ d: 0.3, hold: 0.13, a: g, b: g, y0, y1: h + base, q0: down, q1: down }); y0 = h + base; }
+    const face = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.18, m.yaw, 0, 'YXZ')), back = new THREE.Vector3(to.x + Math.sin(m.yaw) * 2.7, 0, to.z + Math.cos(m.yaw) * 2.7), h = this.world.raycast(to.x, to.y + 1.9, to.z, Math.sin(m.yaw), 0.05, Math.cos(m.yaw), 3); if (h.any) back.lerpVectors(g, back, Math.max(0.1, (h.t - 0.3) / 2.7));
+    K.push({ d: 0.62, hold: 0.18, a: g, b: back, y0, y1: to.y + 2.15, q0: down, q1: face }); K.push({ d: 0.34, hold: 0, a: back, b: g, y0: to.y + 2.15, y1: to.y + 1.62, q0: face, q1: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, m.yaw, 0, 'YXZ')), soft: true });
+    this.fly = { K, i: -1, t: 1e9, m }; this.mover.place(m.x, m.y, m.z, m.yaw); this.equipFor(m.id); $('hud').hidden = true;
+  }
+  stepFlight(dt) {
+    const F = this.fly, cam = this.gfx.camera; F.t += dt; let k = F.K[F.i];
+    if (!k || F.t >= k.d + k.hold) { F.i++; F.t = 0; k = F.K[F.i]; if (!k) { this.state = 'play'; this.fly = null; $('hud').hidden = false; $('touch').hidden = !this.touch; this.vm.eq = 1; this.gfx.final.uniforms.warp.value = 0; this.lock(); return; } this.sound.play(k.soft ? 'click' : 'whoosh'); }
+    const t = clamp(F.t / k.d, 0, 1), e = k.pan || k.soft ? smooth(t) : ease(t); cam.position.lerpVectors(k.a, k.b, e); cam.position.y = lerp(k.y0, k.y1, e); cam.quaternion.slerpQuaternions(k.q0, k.q1, Math.min(1, e * 1.05));
+    this.gfx.final.uniforms.warp.value = k.pan ? 0.03 * Math.sin(t * Math.PI) : k.soft ? 0 : 0.2 * Math.pow(1 - t, 2); this.fov = lerp(k.soft ? 60 : 55, k.soft ? this.set.fov : 55, e);
+  }
+
+  // ---- strikes ---------------------------------------------------------------------------------
+  supply() { return this.view.meta?.pl.find(p => p.id === this.net?.id)?.u ?? 0; }
+  callPower(k) { if (this.powers.active || this.me < 0 || !['play', 'map'].includes(this.state)) { if (this.state === 'map' && this.me < 0) $('mapmsg').textContent = 'Drop into a soldier first, then call the strike.'; return; } if (this.supply() < POWERS[k].cost) { const t = `${POWERS[k].name} needs ${POWERS[k].cost} supply. Kill zombies to earn more.`; if (this.state === 'map') $('mapmsg').textContent = t; else this.hint(t); this.sound.play('click'); return; } this.send({ t: 'power', k }); }
+  powerStart(k) { if (this.state === 'map') { this.recon.show(false); $('maphead').hidden = true; } this.state = 'power'; this.lock(); $('hud').hidden = true; $('air').hidden = false; $('touch').hidden = !this.touch; this.inp.fire = this.inp.alt = false; this.vm.root.visible = false; $('airname').textContent = POWERS[k].name; $('airhelp').textContent = { a10: 'Mouse steers, W and S set speed\nLeft click fires the cannon\nRight click launches a missile', cruise: 'Mouse steers\nLeft click detonates early', gunship: 'Mouse aims, W A S D moves the orbit\nRight click or 1 2 3 changes gun\nHold Shift to zoom' }[k]; this.warp = 0.35; this.powers.begin(k, this.mover.x, this.mover.z); }
+  powerDone() { $('air').hidden = true; this.gfx.final.uniforms.thermal.value = U.uHeat.value = 0; if (this.state !== 'power') return; if (this.me >= 0) { this.state = 'play'; $('hud').hidden = false; this.warp = 0.3; this.sound.play('whoosh'); this.vm.eq = 1; } }
+
+  // ---- shooting --------------------------------------------------------------------------------
+  equipFor(id) {
+    const c = this.load.classes[this.view.cls(id)], P = this.load.perks; this.guns = [resolveGun(c.gun, c, P), resolveGun(this.load.side, {}, P)]; this.models = [buildGun(c.gun, c), buildGun(this.load.side)]; this.ammo = this.guns.map(g => g.mag); this.slot = 0; this.fireCd = 0; this.reloadT = -1; this.ads = 0; this.bloom = 0; this.recoil = 0; this.spin = 0; this.nMax = GRENADE.max + (P.includes('bombs') ? 2 : 0); this.nade = this.nMax; this.nadeT = 0; this.vm.equip(this.guns[0], this.models[0]);
+    const w = $('who'); w.textContent = this.view.roster(id); const sp = document.createElement('span'); sp.textContent = CLASSES[this.view.cls(id)].name; w.append(sp); this.hudGun();
+  }
+  get gun() { return this.guns[this.slot]; }
+  swap(i) { if (this.state !== 'play' || i === this.slot) return; this.slot = i; this.reloadT = -1; this.vm.equip(this.gun, this.models[i]); this.fireCd = this.gun.swap || 0.35; this.sound.play('mag'); this.hudGun(); }
+  reload() { if (this.state !== 'play' || this.reloadT >= 0 || this.ammo[this.slot] >= this.gun.mag) return; this.reloadT = 0; this.sound.play('mag'); setTimeout(() => this.reloadT >= 0 && this.sound.play('mag'), this.gun.reload * 650); }
+  throwNade() { if (this.state !== 'play' || this.nade <= 0) return; this.nade--; const m = this.mover, cp = Math.cos(m.pitch), d = [-Math.sin(m.yaw) * cp, Math.sin(m.pitch), -Math.cos(m.yaw) * cp], a = [m.x + d[0] * 0.5, m.eyeY - 0.1, m.z + d[2] * 0.5], v = [d[0] * 17 + m.vx * 0.6, d[1] * 17 + 4.5, d[2] * 17 + m.vz * 0.6]; this.nades.push({ p: a.slice(), v: v.slice(), t: GRENADE.fuse, own: true }); this.send({ t: 'throw', a: a.map(q => +q.toFixed(2)), v: v.map(q => +q.toFixed(2)) }); this.sound.play('jump'); this.vm.kick = 0.8; this.hudGun(); }
+
+  // Ray against the horde as drawn on this screen, so what you see is what you hit.
+  hitZombies(o, d, max) {
+    const out = [], M = this.tmpM ||= new THREE.Matrix4(), v = this.tmpV ||= new THREE.Vector3();
+    for (const e of this.view.zombies.values()) {
+      if (e.slot < 0 || e.dead) continue; const im = e.far ? this.actors.zf.m : this.actors.z.m, s = ZTYPES[e.type].scale, cx = e.x - o.x, cy = e.y + 0.95 * s - o.y, cz = e.z - o.z, t = cx * d.x + cy * d.y + cz * d.z; if (t < -1 || t > max + 1) continue; const r = 1.35 * s; if (cx * cx + cy * cy + cz * cz - t * t > r * r) continue;
+      im.head.getMatrixAt(e.slot, M); v.set(0, 0.17, 0).applyMatrix4(M); const hx = v.x - o.x, hy = v.y - o.y, hz = v.z - o.z, ht = hx * d.x + hy * d.y + hz * d.z, hd = hx * hx + hy * hy + hz * hz - ht * ht, hr = 0.165 * s; if (ht > 0 && hd < hr * hr && ht < max) { out.push({ e, t: ht - Math.sqrt(hr * hr - hd), head: true }); continue; }
+      im.torso.getMatrixAt(e.slot, M); v.set(0, 0.45, 0).applyMatrix4(M); // capsule from feet to chest
+      const ax = e.x, ay = e.y + 0.1, az = e.z, bx = v.x - ax, by = v.y - ay, bz = v.z - az, wx = o.x - ax, wy = o.y - ay, wz = o.z - az, b = d.x * bx + d.y * by + d.z * bz, c = bx * bx + by * by + bz * bz, dd = d.x * wx + d.y * wy + d.z * wz, ee = bx * wx + by * wy + bz * wz, den = c - b * b, u = clamp(den > 1e-4 ? (ee - b * dd) / den : 0, 0, 1), tt = Math.max(0, b * u - dd), px = wx + d.x * tt - bx * u, py = wy + d.y * tt - by * u, pz = wz + d.z * tt - bz * u, br = 0.27 * s * this.actors.look(e).tw;
+      if (px * px + py * py + pz * pz < br * br && tt < max) out.push({ e, t: Math.max(0.05, tt - br * 0.7), head: false });
+    }
+    return out.sort((a, b2) => a.t - b2.t);
+  }
+  shoot() {
+    const G = this.gun, m = this.mover; this.ammo[this.slot]--; this.fireCd += 60 / G.rpm; const o = { x: m.x, y: m.eyeY, z: m.z }, moving = clamp(m.speed / 9, 0, 1), sp = lerp(G.spread * (1 + moving * 0.7 + (m.ground ? 0 : 0.8)) + this.bloom, G.adsSpread * (1 + moving * 0.35) + this.bloom * 0.15, smooth(this.ads)) * (this.keys.ShiftLeft || this.keys.KeyC ? 0.8 : 1);
+    const acc = new Map(); let end = null; const cp = Math.cos(m.pitch + this.recoil), f = { x: -Math.sin(m.yaw) * cp, y: Math.sin(m.pitch + this.recoil), z: -Math.cos(m.yaw) * cp }, rx = Math.cos(m.yaw), rz = -Math.sin(m.yaw);
+    const mz = [m.x + f.x * 0.7 + rx * 0.13 * (1 - this.ads), m.eyeY + f.y * 0.7 - 0.12 * (1 - this.ads) - 0.03, m.z + f.z * 0.7 + rz * 0.13 * (1 - this.ads)];
+    for (let i = 0; i < G.pellets; i++) {
+      const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * sp, u = Math.cos(a) * r, w = Math.sin(a) * r, d = new THREE.Vector3(f.x + rx * u, f.y + w, f.z + rz * u).normalize(), h = this.world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, 400), max = h.t, any = h.any, n = [h.nx, h.ny, h.nz]; const hits = this.hitZombies(o, d, max); let left = G.pierce, stop = max, k = 1;
+      for (const q of hits) { if (left-- <= 0) break; const fall = clamp(1 - (q.t - G.fall[0]) / (G.fall[1] - G.fall[0]), 0.3, 1), dmg = G.dmg * k * fall * (q.head ? G.head : 1); const c = acc.get(q.e) || { d: 0, h: false }; c.d += dmg; c.h ||= q.head; acc.set(q.e, c); k *= 0.7; const p = [o.x + d.x * q.t, o.y + d.y * q.t, o.z + d.z * q.t]; this.fx.blood(p[0], p[1], p[2], d.x, d.z, G.pellets > 1 ? 3 : 7, q.e.type === 3 || q.e.type === 4); if (left <= 0) stop = q.t; }
+      if (stop === max && any) { const p = [o.x + d.x * max, o.y + d.y * max, o.z + d.z * max]; this.fx.sparks(...p, ...n, G.pellets > 1 ? 2 : 5); this.fx.decal(...p, ...n, G.dmg > 100 ? 0.3 : 0.15, 0.004, 0.005, 0.007); }
+      const e = [o.x + d.x * stop, o.y + d.y * stop, o.z + d.z * stop]; end = e; if (i % 3 === 0) this.fx.tracer(mz, e, [2.4, 5.5, 12], G.dmg > 100 ? 0.035 : 0.013, G.dmg > 100 ? 600 : 300);
+    }
+    if (acc.size) { const h = []; let head = false; for (const [e, c] of acc) { h.push([e.id, Math.round(c.d), c.h ? 1 : 0, +f.x.toFixed(2), +f.z.toFixed(2)]); e.flash = 1; head ||= c.h; } this.send({ t: 'hit', h, w: G.id, burn: G.burn }); this.hitT = 0.16; this.hitHead = head; this.sound.play('hit', null, null, { head }); this.sound.play('squish'); }
+    this.send({ t: 'shot', w: WEAPON_IDS.indexOf(G.id) | (G.quiet ? 64 : 0), e: end.map(v => +v.toFixed(1)) });
+    this.sound.play('shot', null, null, { w: G.id, quiet: G.quiet }); this.vm.fire(G.kick); if (!G.quiet) this.fx.light(m.x + f.x, m.eyeY, m.z + f.z, 0xffb070, 26, 24, 15);
+    const kick = G.kick * (1 - this.ads * 0.3) * (this.keys.ShiftLeft ? 0.75 : 1); this.recoil += kick; m.yaw += (Math.random() - 0.5) * kick * 0.7; this.bloom = Math.min(G.spread * 1.6, this.bloom + G.spread * 0.16); this.hudGun();
+  }
+
+  play(dt) {
+    const m = this.mover, k = this.keys, I = this.inp, G = this.gun, S = this.set, cam = this.gfx.camera;
+    const zoom = lerp(1, Math.tan(G.fov * Math.PI / 360) / Math.tan(S.fov * Math.PI / 360), this.ads), sens = 0.0022 * S.sens * zoom; m.yaw -= I.dx * sens; m.pitch = clamp(m.pitch - I.dy * sens, -1.53, 1.53);
+    const back = this.recoil * (1 - Math.exp(-dt * 9)); this.recoil -= back; m.pitch = clamp(m.pitch + back * 0.28, -1.53, 1.53); this.bloom *= Math.exp(-dt * 7);
+    const duck = !!(k.ShiftLeft || k.ShiftRight || k.KeyC), mv = { f: clamp((k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0) + this.tv[1], -1, 1), r: clamp((k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0) + this.tv[0], -1, 1), jump: !!k.Space, fresh: this.freshJump, duck }; this.freshJump = false;
+    const wantAds = I.alt && this.reloadT < 0; m.update(dt, mv, G.move * CLASSES[this.view.cls(this.me)].speed * (1 - this.ads * 0.28), this.load.perks, e => this.sound.play(e === 'land' ? 'step' : e));
+    this.ads = clamp(this.ads + (wantAds ? dt : -dt) / G.ads, 0, 1);
+    if (this.reloadT >= 0) { this.reloadT += dt; if (this.reloadT >= G.reload) { this.reloadT = -1; this.ammo[this.slot] = G.mag; this.sound.play('click'); this.hudGun(); } }
+    this.fireCd = Math.max(this.fireCd - dt, I.fire && G.auto ? -dt : 0); if (G.spin) this.spin = clamp(this.spin + (I.fire || I.alt ? dt : -dt * 1.5) / G.spin, 0, 1);
+    if ((G.auto ? I.fire : I.firePressed) && this.reloadT < 0 && (!G.spin || this.spin >= 1)) { let n = 0; while (this.fireCd <= 0 && this.ammo[this.slot] > 0 && n++ < 4) { this.shoot(); I.firePressed = false; if (!G.auto) break; } }
+    if (this.ammo[this.slot] <= 0 && this.reloadT < 0 && this.fireCd <= 0.02) this.reload();
+    if (this.nade < this.nMax) { this.nadeT += dt; if (this.nadeT > GRENADE.recharge) { this.nadeT = 0; this.nade++; this.hudGun(); } }
+    const sh = this.fx.shake; cam.position.set(m.x, m.eyeY, m.z); cam.rotation.set(m.pitch + this.recoil + (Math.random() - 0.5) * sh * 0.05, m.yaw + (Math.random() - 0.5) * sh * 0.05, (m.slide > 0 ? 0.045 : 0) + (Math.random() - 0.5) * sh * 0.04 - mv.r * 0.008, 'YXZ'); this.fov = lerp(lerp(S.fov, G.fov, smooth(this.ads)) + (m.speed > 8.5 ? Math.min(6, (m.speed - 8.5) * 1.4) : 0) * (1 - this.ads), this.fov, Math.exp(-dt * 20));
+    this.vm.root.visible = true; this.vm.update({ dt, ads: smooth(this.ads), speed: m.speed, grounded: m.ground, slide: m.slide > 0, lookX: I.dx / Math.max(dt, 0.004) / 60, lookY: I.dy / Math.max(dt, 0.004) / 60, reload: this.reloadT >= 0 ? this.reloadT / G.reload : -1, time: this.time });
+  }
+  sendState(busy) { const m = this.mover; let f = 0; if (m.speed > 0.6) f |= FLAG.MOVING; if (m.h < 1.5) f |= FLAG.CROUCH; if (!m.ground) f |= FLAG.AIR; if (this.reloadT >= 0) f |= FLAG.RELOAD; if (busy) f |= FLAG.BUSY; if (this.gun?.quiet) f |= FLAG.QUIET; this.send({ t: 'st', id: this.me, x: +m.x.toFixed(2), y: +m.y.toFixed(2), z: +m.z.toFixed(2), w: +m.yaw.toFixed(3), p: +m.pitch.toFixed(3), f, g: WEAPON_IDS.indexOf(this.gun?.id || 'rifle') }); }
+
+  // ---- events from the simulation --------------------------------------------------------------
+  event(e) {
+    const V = this.view, S = this.sound, my = this.net?.id, Z = e.id != null ? V.zombies.get(e.id) : null;
+    switch (e.t) {
+      case 'welcome': this.idx = e.idx; this.send({ t: 'load', perks: this.load.perks }); if (e.over) this.showOver(e.over); break;
+      case 'meta': V.meta = e; V.wave = e.wave; this.hudMeta(); break;
+      case 'poss': clearTimeout(this.wantT); this.startFlight(e); break;
+      case 'possNo': this.want = null; $('mapmsg').textContent = 'That soldier just got taken. Pick another.'; break;
+      case 'zd': {
+        V.dead.add(e.id); const mine = e.p === my; if (Z) { V.zombies.delete(e.id); Z.dead = true; this.dying.push([Z, e]); }
+        if (mine) { this.killT = 0.3; S.play('kill', null, null, { head: e.h }); if (e.k > 1 || e.h) this.feed(`${e.h ? 'Headshot, ' : ''}${ZTYPES[e.k].name} down`); } else if (Z && Math.random() < 0.4) S.play('squish', e.x, e.z); break; }
+      case 'sd': { const s = V.soldiers[e.id]; this.dying.push([{ ...s, soldier: true }, e]); if (e.p === my) this.died(e); else { S.play('hurt', e.x, e.z); if (e.p) this.feed(`${V.meta?.pl.find(p => p.id === e.p)?.n || 'Teammate'} is down`); } break; }
+      case 'af': for (const [sid, zid, hit] of e.s) { const s = V.soldiers[sid], z = V.zombies.get(zid); if (!s || !z) continue; const g = CLASSES[s.cls].gun, a = this.muzzleOf(s), j = hit ? 0.15 : 1.1, b = [z.x + (Math.random() - 0.5) * j, z.y + 1.1 + (Math.random() - 0.5) * j, z.z + (Math.random() - 0.5) * j]; s.kick = 1; this.fx.tracer(a, b, [1.6, 3.6, 8], 0.014); const near = Math.hypot(s.x - S.pos.x, s.z - S.pos.z); if (near < 60) this.fx.muzzle(...a, g === 'sniper' ? 1.5 : 0.8); if (hit) { z.flash = 0.7; if (near < 60) this.fx.blood(...b, (b[0] - a[0]) * 0.03, (b[2] - a[2]) * 0.03, 3, z.type === 3 || z.type === 4); } if (near < 130) S.play('shot', s.x, s.z, { w: g }); } break;
+      case 'shot': { if (e.p === my || e.s < 0) break; const s = V.soldiers[e.s], w = WEAPON_IDS[e.w & 63] || 'rifle', a = this.muzzleOf(s); s.kick = 1; this.fx.tracer(a, e.e, [2.4, 5.5, 12], 0.016); this.fx.muzzle(...a, 1, !!(e.w & 64)); S.play('shot', s.x, s.z, { w, quiet: !!(e.w & 64) }); break; }
+      case 'throw': if (e.p !== my) this.nades.push({ p: e.a, v: e.v, t: GRENADE.fuse, own: false }); break;
+      case 'boom': this.fx.explosion(e.x, e.y, e.z, e.r, e.k, this.gfx.camera.position); if (e.r > 3) { this.rag.blast(e.x, e.y, e.z, e.r * 1.2, 9 + e.r); S.play('boom', e.x, e.z, { r: e.r }); } else if (Math.random() < 0.35) S.play('thump', e.x, e.z); break;
+      case 'hurt': this.hurtT = Math.min(1, this.hurtT + 0.35 + e.d / 60); this.fx.shake = Math.min(1, this.fx.shake + 0.3); this.dirs.push({ x: e.x, z: e.z, t: 1 }); S.play('hurt'); this.hp = e.hp; break;
+      case 'mut': if (Z) { Z.morph = 1; Z.type = e.k; Z.evo = true; } this.fx.mutate(e.x, e.y, e.z); S.play('mutate', e.x, e.z); break;
+      case 'strain': setTimeout(() => this.banner(`New strain: ${ZTYPES[e.k].name}`, ZTYPES[e.k].tip, '#3dff1e', 3.6), 3800 * (this.strainQ = ((this.strainQ || 0) + 1) % 3 + 1)); break;
+      case 'scream': this.fx.scream(e.x, e.z); S.play('scream', e.x, e.z); break;
+      case 'spit': this.globs.push({ a: e.a, b: e.b, d: e.d, t: 0 }); S.play('spit', e.a[0], e.a[2]); break;
+      case 'horde': this.strainQ = 0; this.banner('Horde incoming', `Heading for ${POINTS[e.at].name}`, '#3dff1e', 3.4); S.play('horde'); break;
+      case 'cap': { const h = e.o === 1; this.banner(h ? `${POINTS[e.id].name} secured` : `${POINTS[e.id].name} lost`, h ? '' : 'Take it back before the district falls', h ? '#1f8dff' : '#3dff1e', 2.6); S.play(h ? 'good' : 'bad'); break; }
+      case 'front': if (e.f < LINES.length) this.banner(e.d > 0 ? `${LINES[e.l].name} retaken` : `${LINES[e.l].name} has fallen`, e.d > 0 ? `Push on to ${LINES[Math.max(0, e.f - 1)].name}` : `Fall back to ${LINES[e.f].name}`, e.d > 0 ? '#1f8dff' : '#3dff1e', 4.5); S.play(e.d > 0 ? 'good' : 'bad'); break;
+      case 'power': if (e.p === my) this.powerStart(e.k); else this.feed(`${V.meta?.pl.find(p => p.id === e.p)?.n || 'Teammate'} is flying the ${POWERS[e.k].name}`); break;
+      case 'powerNo': this.hint('Not enough supply for that strike.'); break;
+      case 'air': if (e.p !== my) this.powers.remote(e.p, e.k, e.a); break;
+      case 'powerEnd': if (e.p === my) { if (this.powers.active && !this.powers.active.ending) this.powers.end(false); } else this.powers.drop(e.p); break;
+      case 'over': this.showOver(e); break;
+      case 'restart': $('over').hidden = true; this.view.reset(); this.me = -1; this.rag.list = []; this.rag.pile.clear(); if (this.isHost !== undefined) { this.openMap('Pick a blue dot to drop into that soldier.'); } break;
+      case 'full': this.quit(); $('menumsg').textContent = 'That squad is full.'; break;
+    }
+  }
+  muzzleOf(s) { const y = s.y + 1.32, c = Math.cos(s.pitch); return [s.x - Math.sin(s.yaw) * 0.9 * c + Math.cos(s.yaw) * 0.09, y + Math.sin(s.pitch) * 0.9, s.z - Math.cos(s.yaw) * 0.9 * c - Math.sin(s.yaw) * 0.09]; }
+  died(e) { this.powers.end(false); this.me = -1; this.state = 'dead'; this.deadT = 0; this.deadAt = [e.x, e.y, e.z]; $('hud').hidden = true; $('touch').hidden = true; this.vm.root.visible = false; this.sound.play('bad'); }
+  showOver(o) {
+    this.powers.end(false); this.me = -1; this.state = 'over'; this.recon.show(false); for (const i of ['hud', 'maphead', 'touch', 'air']) $(i).hidden = true; document.exitPointerLock?.(); this.vm.root.visible = false; const total = o.saved + o.lost;
+    $('ovt').textContent = { victory: 'The hive is burning', evacuated: 'Everyone is out', fallen: 'The city has fallen' }[o.how]; $('ovd').textContent = { victory: 'You pushed the infection back to where it started and ended it.', evacuated: 'The last convoy cleared the bridge. The city can wait.', fallen: `The civic center is gone, but ${fmt(o.saved)} people made it out because you held.` }[o.how];
+    $('ovs').innerHTML = `<div><b>${fmt(o.saved)}</b>saved</div><div class="bad"><b>${fmt(o.lost)}</b>lost</div><div><b>${Math.round(o.saved / Math.max(1, total) * 100)}%</b>of the city</div>`;
+    const t = $('ovp'); t.innerHTML = '<tr><th>Squad</th><th>Kills</th><th>Points taken</th><th>Deaths</th></tr>'; for (const p of this.view.meta?.pl || []) { const r = t.insertRow(); for (const v of [p.n, p.k, p.c, p.d]) r.insertCell().textContent = v; } $('over').hidden = false; this.sound.play(o.how === 'fallen' ? 'bad' : 'good');
+  }
+
+  // ---- HUD -------------------------------------------------------------------------------------
+  banner(a, b, glow, sec) { const el = $('banner'); el.firstChild.textContent = a; el.lastChild.textContent = b; el.style.setProperty('--glow', glow); el.classList.add('show'); clearTimeout(this.banT); this.banT = setTimeout(() => el.classList.remove('show'), sec * 1000); }
+  feed(t) { const d = document.createElement('div'); d.textContent = t; const f = $('feed'); f.append(d); while (f.children.length > 5) f.firstChild.remove(); setTimeout(() => d.remove(), 5000); }
+  hint(t) { $('hint').textContent = t; clearTimeout(this.hintT); this.hintT = setTimeout(() => { $('hint').textContent = ''; }, 2600); }
+  hudGun() { const G = this.gun, a = $('ammo'); $('gunName').textContent = G.name; a.firstChild.textContent = this.ammo[this.slot]; a.lastChild.textContent = G.mag; a.classList.toggle('low', this.ammo[this.slot] <= G.mag * 0.25); $('nades').textContent = `Grenades ${this.nade}`; }
+  hudMeta() { const m = this.view.meta; $('savedN').textContent = fmt(m.saved); $('riskN').textContent = fmt(m.pop.reduce((a, b) => a + b, 0)); $('lostN').textContent = fmt(m.lost); const w = $('wave'); w.textContent = m.surge ? `Horde ${m.wave}, ${m.st} s left` : `Next horde in ${m.st} s`; w.classList.toggle('surge', m.surge); const u = this.supply(); for (const el of [...$('strikes').children, ...$('mapstrikes').children]) { const c = POWERS[el.dataset.k].cost; el.classList.toggle('ok', u >= c); el.lastChild.textContent = u >= c ? 'Ready' : `${u} of ${c} supply`; } }
+  hudFrame() {
+    const V = this.view, F = V.front; if (F < LINES.length) $('frontName').textContent = LINES[F].name; const ids = POINTS.map((p, i) => i).filter(i => POINTS[i].line === F || POINTS[i].line === F - 1).sort((a, b) => POINTS[b].line - POINTS[a].line), box = $('pts'); if (box.children.length !== ids.length) box.innerHTML = ids.map(() => '<div class="pt"><small></small><span></span><i><b></b></i></div>').join('');
+    ids.forEach((i, n) => { const p = V.points[i], el = box.children[n], z = p.prog <= 0; el.className = `pt${z ? ' z' : ''}${p.humans && p.zombies ? ' hot' : ''}`; el.children[0].textContent = POINTS[i].line === F ? (z ? 'Retake' : 'Defend') : 'Push'; el.children[1].textContent = POINTS[i].name; el.children[2].firstChild.style.width = Math.abs(p.prog) + '%'; });
+    const s = V.soldiers[this.me]; if (s) { const max = PLAYER_HP + (this.load.perks.includes('jugg') ? 50 : 0); this.hp = s.hp; $('hpbar').firstChild.style.width = s.hp * 100 + '%'; $('hpbar').firstChild.style.background = s.hp < 0.35 ? 'var(--red)' : ''; $('hpn').textContent = Math.max(0, Math.round(s.hp * max)); } this.recon.radar($('radar'), V, this.me, this.mover.x, this.mover.z, this.mover.yaw, this.time);
+  }
+  overlay(dt) {
+    const g = this.o2, d = this.od, W = innerWidth, H = innerHeight, cam = this.gfx.camera, P = this.pv ||= new THREE.Vector3(); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H); if (!['play', 'power', 'dead'].includes(this.state)) return; const V = this.view, F = V.front, scr = (x, y, z) => { P.set(x, y, z).project(cam); return [(P.x * 0.5 + 0.5) * W, (0.5 - P.y * 0.5) * H, P.z < 1]; };
+    const air = this.state === 'power', A = this.powers.active;
+    if (air && A) { // targeting overlay
+      g.lineWidth = 1.3; for (const z of V.zombies.values()) { const s = ZTYPES[z.type].scale, [x, y, ok] = scr(z.x, z.y + s, z.z); if (!ok || x < 0 || y < 0 || x > W || y > H) continue; const dist = Math.hypot(z.x - cam.position.x, z.y - cam.position.y, z.z - cam.position.z), r = clamp(1100 * s / dist / (this.fov / 60), 5, 40); g.strokeStyle = z.type === 2 ? '#fff' : '#5dff3a'; g.globalAlpha = 0.8; g.beginPath(); for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.moveTo(x + a * r, y + b * r * 0.5); g.lineTo(x + a * r, y + b * r); g.lineTo(x + a * r * 0.5, y + b * r); } g.stroke(); if (z.type === 2 || z.evo) { g.font = '500 13px Rajdhani'; g.textAlign = 'left'; g.fillStyle = g.strokeStyle; g.fillText(ZTYPES[z.type].name, x + r + 4, y + 4); } } g.globalAlpha = 1;
+      for (const s of V.soldiers) { if (s.hp <= 0) continue; const [x, y, ok] = scr(s.x, s.y + 1, s.z); if (!ok) continue; g.strokeStyle = '#4db4ff'; g.beginPath(); g.arc(x, y, 9, 0, 6.3); g.stroke(); g.fillStyle = '#4db4ff'; g.fillRect(x - 1.5, y - 1.5, 3, 3); }
+      let cx = W / 2, cy = H / 2; if (A.k === 'a10' && A.aim) { const [x, y, ok] = scr(A.aim.x, A.aim.y, A.aim.z); if (ok) { cx = x; cy = y; } } g.strokeStyle = '#e8f6ff'; g.lineWidth = 1.6; g.shadowColor = '#1f8dff'; g.shadowBlur = 10; g.beginPath(); g.arc(cx, cy, 22, 0, 6.3); g.moveTo(cx - 40, cy); g.lineTo(cx - 14, cy); g.moveTo(cx + 14, cy); g.lineTo(cx + 40, cy); g.moveTo(cx, cy + 14); g.lineTo(cx, cy + 40); g.moveTo(cx, cy - 14); g.lineTo(cx, cy - 40); g.stroke(); g.fillStyle = '#fff'; g.fillRect(cx - 1, cy - 1, 2, 2);
+      if (A.lock) { const [lx, ly, ok] = scr(A.lock.x, A.lock.y + 1, A.lock.z); if (ok) { g.save(); g.translate(lx, ly); g.rotate(Math.PI / 4 + this.time * 1.5); g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect(-13, -13, 26, 26); g.restore(); g.font = '700 14px Rajdhani'; g.textAlign = 'center'; g.fillStyle = '#fff'; g.fillText('Lock', lx, ly - 24); } }
+      if (A.k === 'a10') { g.globalAlpha = 0.65; const x = W / 2 + clamp(A.sx || 0, -1, 1) * 90, y = H / 2 + clamp(A.sy || 0, -1, 1) * 90; g.beginPath(); g.arc(x, y, 5, 0, 6.3); g.stroke(); g.globalAlpha = 1; } g.shadowBlur = 0; if (this.hitT > 0) { /* hit pips handled below */ }
+      const p = this.powers.pos; $('airstats').textContent = A.k === 'a10' ? `Cannon ${A.ammo.gau}\nMissiles ${A.ammo.agm}\nSpeed ${Math.round(A.speed * 7.2)} km/h\nAltitude ${Math.round(p.y)} m\n${Math.max(0, Math.ceil(A.t))} s left` : A.k === 'cruise' ? `Altitude ${Math.round(p.y)} m\nSpeed ${Math.round(A.speed * 9)} km/h` : ['g25', 'g40', 'g105'].map((k, i) => `${A.sel === i ? '› ' : '  '}${['25 mm', '40 mm', '105 mm'][i]}  ${A.ammo[k]}`).join('\n') + `\n${Math.max(0, Math.ceil(A.t))} s left`; this.gfx.final.uniforms.thermal.value = U.uHeat.value = A.k === 'gunship' ? 1 : 0;
+    }
+    if (!air && this.state === 'play') {
+      const put = []; // edge labels stack instead of landing on each other
+      if (!(this.vm.m?.scoped && this.ads > 0.85)) POINTS.forEach((q, i) => { if (q.line !== F && q.line !== F - 1) return; const L = this.layout.points[i]; let [x, y, ok] = scr(L.x, 5.5, L.z); if (!ok) { x = W - x; y = H; } g.font = '700 14px Rajdhani'; const tx = `${q.name} ${Math.round(Math.hypot(L.x - this.mover.x, L.z - this.mover.z))} m`, hw = g.measureText(tx).width / 2 + 10; x = clamp(x, hw, W - hw); y = clamp(y, 120, H - 230); for (const p of put) if (Math.abs(p[0] - x) < p[2] + hw && Math.abs(p[1] - y) < 42) y = p[1] - 42; put.push([x, y, hw]); const hum = V.points[i].prog > 0, c = hum ? '#4db4ff' : '#5dff3a', hot = V.points[i].humans && V.points[i].zombies && Math.sin(this.time * 9) > 0; const mid = Math.hypot(x - W / 2, y - H / 2) < 70; g.globalAlpha = mid ? 0.25 : 0.95; g.save(); g.translate(x, y); g.rotate(Math.PI / 4); g.fillStyle = 'rgba(3,9,16,.75)'; g.fillRect(-8, -8, 16, 16); g.strokeStyle = hot ? '#fff' : c; g.lineWidth = 2; g.strokeRect(-8, -8, 16, 16); g.fillStyle = c; g.fillRect(-3, -3, 6, 6); g.restore(); g.textAlign = 'center'; g.fillStyle = '#e6f2ff'; g.shadowColor = '#000'; g.shadowBlur = 4; g.fillText(tx, x, y + 27); g.shadowBlur = 0; g.globalAlpha = 1; });
+      const G = this.gun, a = this.ads, scoped = this.vm.m?.scoped;
+      if (scoped && a > 0.85) { const r = Math.min(W, H) * 0.42; g.fillStyle = '#010204'; g.beginPath(); g.rect(0, 0, W, H); g.moveTo(W / 2 + r, H / 2); g.arc(W / 2, H / 2, r, 0, Math.PI * 2, true); g.fill(); g.strokeStyle = '#0a121b'; g.lineWidth = 10; g.beginPath(); g.arc(W / 2, H / 2, r, 0, 6.3); g.stroke(); g.strokeStyle = 'rgba(200,232,255,.85)'; g.lineWidth = 1; g.beginPath(); g.moveTo(W / 2 - r, H / 2); g.lineTo(W / 2 - 8, H / 2); g.moveTo(W / 2 + 8, H / 2); g.lineTo(W / 2 + r, H / 2); g.moveTo(W / 2, H / 2 + 8); g.lineTo(W / 2, H / 2 + r); for (let i = 1; i < 6; i++) { g.moveTo(W / 2 - 6, H / 2 + i * r / 7); g.lineTo(W / 2 + 6, H / 2 + i * r / 7); } g.stroke(); g.fillStyle = '#4db4ff'; g.fillRect(W / 2 - 1.5, H / 2 - 1.5, 3, 3); }
+      else if (a < 0.6) { const sp = (G.spread * (1 + clamp(this.mover.speed / 9, 0, 1) * 0.7 + (this.mover.ground ? 0 : 0.8)) + this.bloom) * H / 2 / Math.tan(this.fov * Math.PI / 360), r = 3 + sp * 0.8; g.globalAlpha = 1 - a / 0.6; for (const [c, w] of [['rgba(0,0,0,.55)', 4], ['#eaf6ff', 2]]) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { g.moveTo(W / 2 + x * r, H / 2 + y * r); g.lineTo(W / 2 + x * (r + 8), H / 2 + y * (r + 8)); } g.stroke(); } g.globalAlpha = 1; }
+      if (this.reloadT >= 0) { g.strokeStyle = '#4db4ff'; g.lineWidth = 3; g.beginPath(); g.arc(W / 2, H / 2, 26, -1.57, -1.57 + this.reloadT / G.reload * 6.28); g.stroke(); }
+      if (this.hitT > 0 || this.killT > 0) { const kl = this.killT > 0, r = kl ? 9 + (0.3 - this.killT) * 26 : 7, c = kl ? '#ff5a4a' : this.hitHead ? '#ffd45a' : '#fff'; g.strokeStyle = c; g.lineWidth = kl ? 3 : 2; g.beginPath(); for (const [x, y] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { g.moveTo(W / 2 + x * r, H / 2 + y * r); g.lineTo(W / 2 + x * (r + 8), H / 2 + y * (r + 8)); } g.stroke(); }
+      this.dirs = this.dirs.filter(q => { q.t -= dt * 0.9; if (q.t <= 0) return false; const an = Math.atan2(q.x - this.mover.x, -(q.z - this.mover.z)) + this.mover.yaw; g.save(); g.translate(W / 2, H / 2); g.rotate(an); g.globalAlpha = q.t; g.strokeStyle = '#ff5a4a'; g.lineWidth = 7; g.beginPath(); g.arc(0, 0, Math.min(W, H) * 0.24, -1.57 - 0.26, -1.57 + 0.26); g.stroke(); g.restore(); return true; });
+    }
+    if (this.state !== 'dead') for (const s of V.soldiers) { if (s.hp <= 0 || s.id === this.me || (s.ctrl < 0 && (air || Math.hypot(s.x - cam.position.x, s.z - cam.position.z) > 22))) continue; const [x, y, ok] = scr(s.x, s.y + 2.15, s.z); if (!ok) continue; g.font = `700 ${s.ctrl >= 0 ? 16 : 13}px Rajdhani`; g.textAlign = 'center'; g.shadowColor = '#000'; g.shadowBlur = 4; g.fillStyle = s.ctrl >= 0 ? '#' + PLAYER_COLORS[s.ctrl % 6].toString(16).padStart(6, '0') : '#8fcbff'; g.fillText(s.ctrl >= 0 ? V.name(s.ctrl) : V.roster(s.id), x, y); g.shadowBlur = 0; }
+    this.hitT -= dt; this.killT = Math.max(0, (this.killT || 0) - dt);
+  }
+
+  // ---- frame -----------------------------------------------------------------------------------
+  loop(now) { requestAnimationFrame(this.loop); const ms = now - this.last; this.last = now; this.gfx.adapt(ms); this.frame(Math.min(0.05, ms / 1000), now / 1000); }
+  frame(dt, now, draw = true) {
+    this.time += dt; U.uTime.value = this.time; const cam = this.gfx.camera, V = this.view, F = this.gfx.final.uniforms; V.update(now, dt); U.uFrontZ.value += (V.frontZ() - U.uFrontZ.value) * Math.min(1, dt * 0.7);
+    this.warp = Math.max(0, (this.warp || 0) - dt * 0.6); if (this.state !== 'fly') F.warp.value = this.warp; F.gray.value = lerp(F.gray.value, this.state === 'dead' ? 0.8 : 0, Math.min(1, dt * 4));
+    const I = this.inp; let vm = false, focus = cam.position;
+    if (this.state === 'menu' || this.state === 'armory' || this.state === 'over') { const t = this.time * 0.035, r = 70; cam.position.set(Math.sin(t) * r, 34 + Math.sin(t * 1.7) * 8, 40 + Math.cos(t) * 95); cam.up.set(0, 1, 0); cam.lookAt(0, 6, -40); this.fov = 60; focus = new THREE.Vector3(0, 0, 0); this.vm.root.visible = false; if (this.state === 'armory') { cam.position.set(0, 160, 0); cam.lookAt(60, 215, -50); } }
+    else if (this.state === 'fly') this.stepFlight(dt); else if (this.state === 'power') { if (!this.paused) this.powers.update(dt, { ...I, f: (this.keys.KeyW ? 1 : 0) - (this.keys.KeyS ? 1 : 0) + this.tv[1], r: (this.keys.KeyD ? 1 : 0) - (this.keys.KeyA ? 1 : 0) + this.tv[0], zoom: this.keys.ShiftLeft }); }
+    else if (this.state === 'play') { if (!this.paused) this.play(dt); vm = true; }
+    else if (this.state === 'dead') { this.deadT += dt; const [x, y, z] = this.deadAt; cam.position.lerp(new THREE.Vector3(x + 2.5, y + 4 + this.deadT * 1.5, z + 4), Math.min(1, dt * 2.5)); cam.lookAt(x, y + 0.5, z); this.fov = lerp(this.fov, 65, dt * 4); if (this.deadT > 2.1) this.openMap('You were killed. Pick another soldier.'); }
+    I.dx = I.dy = 0; I.wheel = 0; I.num = 0; I.firePressed = I.altPressed = false; this.preview.visible = this.state === 'armory';
+    if (this.state === 'armory') { this.pvSpin += dt; const p = this.preview, a = $('guntitle').getBoundingClientRect(), b = $('stats').getBoundingClientRect(), B = this.pvBox; // fit the gun between its name and its numbers
+      this.gfx.vmCamera.fov = 40; const D = 2, vh = 2 * D * Math.tan(20 * Math.PI / 180), u = vh / innerHeight, top = a.bottom + 14, bot = b.top - 14, len = B.max.z - B.min.z, tall = B.max.y - B.min.y;
+      p.scale.setScalar(Math.min(b.width * u * 0.94 / len, Math.max(60, bot - top) * u * 0.94 / tall, 2.6)); p.position.set((b.left + b.width / 2 - innerWidth / 2) * u, (innerHeight / 2 - (top + bot) / 2) * u, -D); p.rotation.set(0.1 + Math.sin(this.pvSpin * 0.5) * 0.06, Math.PI / 2 + Math.sin(this.pvSpin * 0.55) * 0.5, 0);
+      for (const m of [this.pvBody, this.pvGlow]) m.position.set(0, -(B.max.y + B.min.y) / 2, -(B.max.z + B.min.z) / 2); vm = true; } else this.gfx.vmCamera.fov = 55; this.gfx.rim.intensity = this.state === 'armory' ? 14 : 0; this.gfx.key.intensity = this.state === 'armory' ? 11 : 0; this.gfx.vmCamera.updateProjectionMatrix();
+    if (Math.abs(cam.fov - this.fov) > 0.01) { cam.fov = this.fov; cam.updateProjectionMatrix(); } cam.updateMatrixWorld();
+    if (this.net && this.me >= 0) { this.stT = (this.stT || 0) - dt; if (this.stT <= 0 && !(this.paused && this.isHost && !this.net.guests?.size)) { this.stT = 0.05; this.sendState(this.state !== 'play'); } }
+    this.simulate(dt, cam); this.sound.pos = { x: cam.position.x, z: cam.position.z, yaw: Math.atan2(-cam.matrixWorld.elements[8] * -1, cam.matrixWorld.elements[10]) };
+    if (this.state === 'map') { this.recon.draw(V, this.me, this.time, dt); return; }
+    F.hurt.value = this.hurtT = Math.max(0, this.hurtT - dt * 1.6); F.low.value = this.state === 'play' && this.hp < 0.35 ? 1 - this.hp / 0.35 : 0; U.uAlt.value = clamp((cam.position.y - 22) / 160, 0, 1);
+    if (this.state === 'play') { this.hudAcc = (this.hudAcc || 0) + dt; if (this.hudAcc > 0.05) { this.hudAcc = 0; this.hudFrame(); } } this.overlay(dt);
+    if (cam.position.y > 30 && focus === cam.position) { const d = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); focus = d.y < -0.1 ? cam.position.clone().addScaledVector(d, Math.min(160, cam.position.y / -d.y)) : cam.position.clone().setY(0); }
+    if (draw) this.gfx.render(focus, vm);
+  }
+
+  // Bodies, grenades, globs: everything that moves but is not the camera.
+  simulate(dt, cam) {
+    const A = this.actors, V = this.view; A.begin(dt);
+    for (const [e, k] of this.dying) { // pose once more, then hand the joints to physics
+      const sol = e.soldier, slot = sol ? A.soldier({ ...e, gun: -1 }) : A.zombie(e); if (slot < 0) continue; if (!sol && k.k === 4) { this.fx.blood(e.x, e.y + 1, e.z, 0, 0, 26, true); continue; }
+      const f = k.b ? 7.5 * k.b : sol ? 2 : 3.4 + Math.random() * 2.2, s = sol ? 1 : ZTYPES[e.type].scale * (e.evo ? 1.06 : 1); const headless = !sol && k.h && Math.random() < 0.6;
+      this.rag.add(new Ragdoll(A.capture(sol ? A.s : A.z, slot), [e.vx || 0, 0, e.vz || 0], { dx: k.dx || 0, dz: k.dz || 0, force: f / Math.sqrt(s), boom: !!k.b }, s, { kind: sol ? 's' : 'z', type: e.type, id: e.id, cls: e.cls, evo: e.evo, headless }));
+      if (!sol) { this.fx.blood(e.x, e.y + 1.2, e.z, k.dx || 0, k.dz || 0, headless ? 20 : 8, e.type === 3); if (e.y < 1) this.fx.decal(e.x + (k.dx || 0), groundH(e.x, e.z), e.z + (k.dz || 0), 0, 1, 0, 1 + Math.random(), 0.05, 0.003, 0.003); }
+    }
+    if (this.dying.length) { A.z.n = A.s.n = A.eyes.count = A.orbs.count = 0; this.dying = []; }
+    if (!this.paused || this.net?.guests?.size) this.rag.update(dt);
+    // Nearest first (they get shadows and full detail), nothing behind the camera
+    const cd = this.camD ||= new THREE.Vector3(); cam.getWorldDirection(cd); const Q = []; for (const e of V.zombies.values()) { const dx = e.x - cam.position.x, dz = e.z - cam.position.z; e.d = Math.hypot(dx, e.y - cam.position.y, dz); e.slot = -1; if (e.d < 9 || dx * cd.x + (e.y + 1 - cam.position.y) * cd.y + dz * cd.z > 0) Q.push(e); } Q.sort((a, b) => a.d - b.d); const nearD = { low: 20, medium: 34, high: 50 }[this.gfx.qName]; A.z.near = 0; for (const r of this.rag.list) if (!r.asleep || r.age < 3) { A.ragdoll(r); A.z.near = A.z.n; }
+    for (const e of Q) { e.far = e.d > nearD; e.slot = A.zombie(e, e.far); if (!e.far) A.z.near = A.z.n; }
+    for (const e of V.zombies.values()) {
+      const d = Math.hypot(e.x - cam.position.x, e.z - cam.position.z); if (e.fresh) { e.fresh = false; if (e.state === 3) this.fx.dirt(e.x, e.z); }
+      if (d < 26 && Math.random() < dt * 0.11) this.sound.play('growl', e.x, e.z, { big: e.type === 2 }); if (e.burn && d < 70 && Math.random() < dt * 22) this.fx.burn(e.x, e.y + 0.5 + Math.random(), e.z, 1.2); if (e.state === 3 && Math.random() < dt * 12) this.fx.dirt(e.x, e.z);
+    }
+    for (const s of V.soldiers) { if (s.hp <= 0 || !s.h.length || (s.id === this.me && ['play', 'power', 'map'].includes(this.state))) continue; if (s.id === this.me && this.fly && this.fly.i === this.fly.K.length - 1) continue; A.soldier({ ...s, gun: s.ctrl >= 0 ? s.weapon : WEAPON_IDS.indexOf(CLASSES[s.cls].gun), tint: s.ctrl >= 0 ? new THREE.Color(PLAYER_COLORS[s.ctrl % 6]) : null }); }
+    for (const r of this.rag.list) if (r.asleep && r.age >= 3) A.ragdoll(r); A.end();
+    V.points.forEach((p, i) => { const l = POINTS[i].line; this.fx.setPoint(i, p.prog || -100, l === V.front || l === V.front - 1, p.humans && p.zombies); });
+    this.nades = this.nades.filter(n => { n.t -= dt; const st = Math.ceil(dt / 0.02); for (let i = 0; i < st; i++) { const h = dt / st; n.v[1] -= 19 * h; for (const a of [0, 1, 2]) { const q = n.p[a] + n.v[a] * h, t = n.p.slice(); t[a] = q; if (t[1] < groundH(t[0], t[2]) + 0.1 || this.world.overlaps(t[0] - 0.08, t[1] - 0.08, t[2] - 0.08, t[0] + 0.08, t[1] + 0.08, t[2] + 0.08)) { n.v[a] *= -0.38; if (a === 1) { n.v[0] *= 0.72; n.v[2] *= 0.72; } } else n.p[a] = q; } } if (Math.random() < 0.8) this.fx.p({ x: n.p[0], y: n.p[1], z: n.p[2], life: 0.16, size: 0.2, type: 1, r: 1, g: 4, b: 9, add: 1 }); this.fx.p({ x: n.p[0], y: n.p[1], z: n.p[2], life: 0.03, size: 0.14, type: 2, r: 0.1, g: 0.14, b: 0.18 }); if (n.t > 0) return true; if (n.own) this.send({ t: 'boom', k: this.load.perks.includes('bombs') ? 'grenadeXL' : 'grenade', a: [n.p.map(q => +q.toFixed(2))] }); return false; });
+    this.globs = this.globs.filter(q => { q.t += dt; const k = Math.min(1, q.t / q.d), x = lerp(q.a[0], q.b[0], k), z = lerp(q.a[2], q.b[2], k), y = lerp(q.a[1], q.b[1], k) + Math.sin(k * Math.PI) * 2.4; this.fx.p({ x, y, z, life: 0.24, size: 0.34, grow: -0.6, type: 2, r: 0.5, g: 4, b: 0.2, add: 0.6 }); if (k < 1) return true; this.fx.acid(...q.b); return false; });
+    this.powers.tick(dt); this.fx.update(dt, cam.position);
+  }
+}
+void BLASTS;
+document.fonts.load('400 20px Michroma').then(() => Promise.all([document.fonts.load('700 20px Rajdhani'), document.fonts.load('500 20px Rajdhani')])).catch(() => {}).then(() => { try { window.game = new Game(); } catch (e) { console.error(e); const l = $('load'); l.lastChild.textContent = /webgl/i.test(e.message) ? 'This browser has 3D graphics turned off. Turn on hardware acceleration, or try Chrome or Edge.' : 'Something broke while loading. Refresh to try again.'; } });

@@ -1,0 +1,130 @@
+// Strikes you fly yourself: A-10, cruise missile, AC-130. The pilot's client flies; the host checks ammo and deals damage.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three';
+import { POWERS, clamp, lerp } from '../shared/config.js';
+import { cbox, ccyl } from './city.js';
+import { patch } from './gfx.js';
+
+const X = Math.PI / 2, flat = a => mergeGeometries(a.map(g => { const h = g.index ? g.toNonIndexed() : g; if (h.attributes.uv) h.deleteAttribute('uv'); return h; }));
+const GR = 0x6d7a86, D = 0x2a3038, L = 0x98a5b0;
+function a10() { // nose toward -z, 16 m long, 17 m span
+  return flat([
+    ccyl(0.75, 0.62, 7, 14, GR, 0, 0, -1.4, X), ccyl(0.62, 0.3, 3, 14, GR, 0, 0.02, -6.35, -X), ccyl(0.3, 0.75, 5.2, 14, GR, 0, 0.1, 4.6, -X), cbox(1.0, 0.8, 2.3, D, 0, 0.72, -4.1, 0.04), cbox(0.8, 0.5, 1.7, 0x2c5f8c, 0, 0.98, -4.2, 0.06),
+    ccyl(0.16, 0.16, 1.1, 10, D, 0, -0.42, -7.9, X), ...[0, 1, 2, 3, 4, 5, 6].map(i => ccyl(0.034, 0.034, 0.5, 6, 0x111418, Math.cos(i * 0.9) * 0.1, -0.42 + Math.sin(i * 0.9) * 0.1, -8.6, X)),
+    cbox(17, 0.2, 2.3, GR, 0, -0.35, -0.4), cbox(17.1, 0.06, 0.5, L, 0, -0.35, 0.8), cbox(0.7, 0.6, 2.6, GR, 2.7, -0.55, -0.4), cbox(0.7, 0.6, 2.6, GR, -2.7, -0.55, -0.4),
+    ...[-1, 1].flatMap(s => [ccyl(0.82, 0.74, 3, 16, GR, s * 1.55, 1.25, 2.6, X), ccyl(0.68, 0.68, 0.1, 16, D, s * 1.55, 1.25, 1.1, X), ccyl(0.5, 0.5, 0.1, 16, 0x0c0e10, s * 1.55, 1.25, 4.12, X), cbox(0.9, 0.3, 1.4, GR, s * 0.9, 0.85, 2.6, 0, 0, s * 0.5), cbox(0.16, 2.6, 1.5, GR, s * 2.9, 1.0, 7.2), ccyl(0.13, 0.13, 2.4, 8, L, s * 4.4, -0.75, -0.7, X), ccyl(0.13, 0.13, 2.4, 8, L, s * 5.6, -0.75, -0.7, X), ccyl(0.2, 0.2, 1.8, 8, D, s * 3.6, -0.8, -0.5, X)]),
+    cbox(5.9, 0.14, 1.5, GR, 0, 0.35, 7.3), cbox(1.0, 0.2, 0.05, 0xffffff, 0, -0.05, -7.6),
+  ]);
+}
+function gunship() { return flat([ccyl(2.1, 2.1, 17, 16, GR, 0, 0, 0, X), ccyl(0.9, 2.1, 4, 16, GR, 0, -0.1, -10.4, -X), ccyl(2.1, 0.5, 9, 16, GR, 0, 0.7, 12.6, X), cbox(40, 0.4, 3.4, GR, 0, 1.9, -1.5), cbox(15, 0.25, 2.4, GR, 0, 2, 15.4), cbox(0.35, 6.5, 3.6, GR, 0, 5, 15.2), ...[-13, -6.5, 6.5, 13].flatMap(x => [ccyl(0.75, 0.6, 4, 12, D, x, 1.6, -3.4, X), cbox(4.6, 0.2, 0.1, 0x111111, x, 1.6, -5.6, 0, 0, x)])]); }
+function missile() { return flat([ccyl(0.28, 0.28, 3.6, 12, L, 0, 0, 0, X), ccyl(0.02, 0.28, 0.8, 12, D, 0, 0, -2.2, -X), cbox(2.4, 0.05, 0.7, GR, 0, 0, 0.3), cbox(1.0, 0.05, 0.4, GR, 0, 0, 1.6), cbox(0.05, 1.0, 0.4, GR, 0, 0, 1.6), cbox(0.3, 0.02, 0.4, 0x2f9dff, 0, 0.28, -0.4)]); }
+function agm() { return flat([ccyl(0.15, 0.15, 2.3, 10, L, 0, 0, 0, X), ccyl(0.02, 0.15, 0.4, 10, D, 0, 0, -1.35, -X), cbox(0.7, 0.03, 0.4, GR, 0, 0, 0.8), cbox(0.03, 0.7, 0.4, GR, 0, 0, 0.8)]); }
+
+const f3 = v => [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)];
+
+export class Powers {
+  constructor(game) {
+    this.g = game; this.mat = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.35, flatShading: false }));
+    this.geo = { a10: a10(), gunship: gunship(), cruise: missile(), agm: agm() };
+    this.crafts = new Map(); this.rockets = []; this.active = null; this.pos = new THREE.Vector3(); this.fwd = new THREE.Vector3(); this.q = new THREE.Quaternion(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); this.v = new THREE.Vector3();
+  }
+  craft(id, k) { let c = this.crafts.get(id); if (!c || c.k !== k) { if (c) this.g.gfx.scene.remove(c.mesh); const mesh = new THREE.Mesh(this.geo[k], this.mat); mesh.castShadow = true; mesh.frustumCulled = false; this.g.gfx.scene.add(mesh); c = { k, mesh, to: null, seen: 0 }; this.crafts.set(id, c); } return c; }
+  drop(id) { const c = this.crafts.get(id); if (c) { this.g.gfx.scene.remove(c.mesh); this.crafts.delete(id); } }
+  remote(id, k, a) { const c = this.craft(id, k); c.to = a; c.seen = this.g.time; if (!c.init) { c.init = true; c.mesh.position.set(a[0], a[1], a[2]); this.g.sound.play('flyby'); } }
+
+  begin(k, sx, sz) {
+    const F = this.g.view.frontZ(), P = POWERS[k];
+    this.active = { k, t: P.time, ammo: { ...P.ammo }, cool: {}, queue: [], sendT: 0, airT: 0, gun: 0, trauma: 0, speed: k === 'a10' ? 58 : 46, ending: 0 };
+    if (k === 'a10') { this.pos.set(clamp(sx, -60, 60), 78, Math.min(250, sz + 170)); this.yaw = 0; this.pitch = -0.12; this.roll = 0; }
+    else if (k === 'cruise') { this.pos.set(clamp(sx, -70, 70), 105, Math.min(250, sz + 120)); this.yaw = 0; this.pitch = -0.42; this.roll = 0; }
+    else { this.orbit = 0.6; this.focus = { x: clamp(sx, -50, 50), z: F + 6 }; this.yaw = 0; this.pitch = -0.9; this.aimYaw = 0; this.aimPitch = 0; }
+    this.g.sound.play('flyby');
+  }
+  end(tell = true) { if (!this.active) return; this.flush(); if (tell) this.g.send({ t: 'powerEnd' }); this.active = null; this.drop('me'); this.g.powerDone(); }
+  queue(k, p) { this.active.queue.push([k, f3(p)]); }
+  flush() { const A = this.active; if (!A || !A.queue.length) return; const by = {}; for (const [k, p] of A.queue) (by[k] ||= []).push(p); for (const k in by) for (let i = 0; i < by[k].length; i += 12) this.g.send({ t: 'boom', k, a: by[k].slice(i, i + 12) }); A.queue = []; }
+  cast(o, d, max = 900) { const h = this.g.world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, max); return h.any ? new THREE.Vector3().copy(o).addScaledVector(d, h.t) : null; }
+
+  update(dt, inp) {
+    const A = this.active, cam = this.g.gfx.camera, S = this.g.sound; A.t -= dt; for (const k in A.cool) A.cool[k] -= dt; A.trauma *= Math.exp(-dt * 9);
+    if (A.k === 'gunship') this.flyGunship(dt, inp, A, cam, S); else this.flyWing(dt, inp, A, cam, S);
+    if (!this.active) return;
+    A.sendT -= dt; if (A.sendT <= 0) { A.sendT = 0.1; this.flush(); }
+    A.airT -= dt; if (A.airT <= 0) { A.airT = 0.066; this.g.send({ t: 'air', a: [+this.pos.x.toFixed(1), +this.pos.y.toFixed(1), +this.pos.z.toFixed(1), +this.yaw.toFixed(2), +this.pitch.toFixed(2), +(this.roll || 0).toFixed(2)] }); }
+    if (A.t <= 0 && !A.ending) this.end();
+  }
+
+  flyWing(dt, inp, A, cam, S) {
+    const jet = A.k === 'a10', rate = jet ? 1.15 : 1.35, sens = 0.0016;
+    A.sx = clamp((A.sx || 0) + inp.dx * sens * 2.2, -1, 1); A.sy = clamp((A.sy || 0) + inp.dy * sens * 2.2, -1, 1); // virtual stick, springs back
+    const back = Math.exp(-dt * (jet ? 1.7 : 2.4)); A.sx *= back; A.sy *= back;
+    const kx = clamp(A.sx + inp.r * 0.8, -1, 1), ky = clamp(A.sy, -1, 1);
+    A.tx = lerp(A.tx || 0, kx, 1 - Math.exp(-dt * 6)); A.ty = lerp(A.ty || 0, ky, 1 - Math.exp(-dt * 6));
+    this.yaw -= A.tx * rate * dt; this.pitch = clamp(this.pitch - A.ty * rate * 0.85 * dt, -1.35, 0.8); this.roll = lerp(this.roll, -A.tx * (jet ? 1.05 : 0.6), 1 - Math.exp(-dt * 5));
+    if (jet) A.speed = clamp(A.speed + inp.f * 34 * dt, 42, 92); else A.speed = Math.min(74, A.speed + dt * 9);
+    if (jet) { // auto-level near the deck, stay over the city
+      const out = Math.max(0, Math.abs(this.pos.x) - 92, Math.abs(this.pos.z) - 235), min = lerp(28, 125, clamp(out / 60, 0, 1));
+      if (this.pos.y < min + 12) this.pitch += (clamp((min + 12 - this.pos.y) / 12, 0, 1.4) * 0.75 - Math.min(0, this.pitch)) * dt * 3.2; if (this.pos.y > 165) this.pitch -= dt * 0.8;
+      if (out > 130) { const want = Math.atan2(this.pos.x, this.pos.z), d = ((want - this.yaw + Math.PI) % 6.283 + 6.283) % 6.283 - Math.PI; this.yaw += clamp(d, -1, 1) * dt * 1.6; }
+      this.pos.y = Math.max(this.pos.y, min * 0.85);
+    }
+    this.e.set(this.pitch, this.yaw, this.roll); this.q.setFromEuler(this.e); this.fwd.set(0, 0, -1).applyQuaternion(this.q);
+    const c = this.craft('me', A.k);
+    if (!A.ending) {
+      this.v.copy(this.fwd).multiplyScalar(A.speed * dt);
+      const hit = this.g.world.raycast(this.pos.x, this.pos.y, this.pos.z, this.fwd.x, this.fwd.y, this.fwd.z, A.speed * dt + 1.5);
+      let touch = false; if (!jet) for (const z of this.g.view.zombies.values()) if (Math.abs(z.x - this.pos.x) < 2.4 && Math.abs(z.z - this.pos.z) < 2.4 && Math.abs(z.y + 1 - this.pos.y) < 2.4) { touch = true; break; }
+      if (!jet && (hit.any || touch || this.pos.y < 1.2 || inp.fire && inp.firePressed || A.t < 0.15)) { this.v.copy(this.pos); if (hit.any) this.v.addScaledVector(this.fwd, hit.t); this.queue('cruise', this.v); this.flush(); A.ending = 1.5; A.at = this.v.clone(); c.mesh.visible = false; this.g.gfx.camera.position.copy(this.v).addScaledVector(this.fwd, -26); cam.position.y = Math.max(cam.position.y, this.v.y + 13); }
+      else this.pos.add(this.v);
+      c.mesh.position.copy(this.pos); c.mesh.quaternion.copy(this.q);
+    } else { A.ending -= dt; cam.lookAt(A.at); if (A.ending <= 0) this.end(); return; }
+    const muz = this.pos.clone().addScaledVector(this.fwd, 9), aimP = this.cast(muz, this.fwd); A.aim = aimP;
+    if (jet) {
+      A.lock = this.lockOn(muz); // missiles go for the thickest crowd near the reticle
+      if (inp.fire && A.ammo.gau > 0) {
+        A.gun += dt; while (A.gun > 0.05 && A.ammo.gau > 0) {
+          A.gun -= 0.05; A.ammo.gau--; const d = this.fwd.clone(); d.x += (Math.random() - 0.5) * 0.026; d.y += (Math.random() - 0.5) * 0.02; d.z += (Math.random() - 0.5) * 0.026; d.normalize(); const h = this.cast(muz, d, 700);
+          const to = h || muz.clone().addScaledVector(d, 500); this.g.fx.tracer(f3(muz), f3(to), [12, 6, 2], 0.14, 620); if (h) setTimeout(() => this.active === A && this.queue('gau', h), h.distanceTo(muz) / 0.62);
+          this.g.fx.p({ x: muz.x, y: muz.y - 0.4, z: muz.z, life: 0.05, size: 2.2, type: 1, r: 9, g: 5, b: 2, add: 1 }); if (A.ammo.gau % 2) S.play('brrt'); A.trauma = Math.min(0.5, A.trauma + 0.1);
+        }
+      } else A.gun = 0;
+      const tgt = A.lock ? new THREE.Vector3(A.lock.x, A.lock.y + 0.6, A.lock.z) : aimP;
+      if (inp.alt && A.ammo.agm > 0 && !(A.cool.agm > 0) && tgt) { A.ammo.agm--; A.cool.agm = 0.45; const side = A.ammo.agm % 2 ? 1 : -1, s = new THREE.Vector3(side * 5, -0.9, -1).applyQuaternion(this.q).add(this.pos); this.rocket(s, tgt, 'agm', A); S.play('shot', null, null, { w: 'shotgun' }); S.play('whoosh'); }
+      // chase camera with a little lag
+      const cp = new THREE.Vector3(0, 8.2, 19).applyEuler(new THREE.Euler(this.pitch * 0.85, this.yaw, this.roll * 0.35, 'YXZ')).add(this.pos); if (!A.cam) { A.cam = 1; cam.position.copy(cp); } cam.position.lerp(cp, 1 - Math.exp(-dt * 14)); this.v.copy(this.pos).addScaledVector(this.fwd, 60); cam.up.set(0, 1, 0); cam.lookAt(this.v); cam.rotateZ(this.roll * 0.35 + (Math.random() - 0.5) * A.trauma * 0.03);
+      this.g.fov = lerp(this.g.fov, 70 + (A.speed - 58) * 0.3, dt * 4);
+    } else { cam.position.copy(this.pos).addScaledVector(this.fwd, 2.7); cam.quaternion.copy(this.q); cam.position.x += (Math.random() - 0.5) * 0.04; this.g.fov = lerp(this.g.fov, 82, dt * 2); c.mesh.visible = false; if (Math.random() < 0.5) S.play('jet'); }
+  }
+
+  lockOn(from) {
+    let best = null, bs = 0; const zs = [...this.g.view.zombies.values()];
+    for (const z of zs) {
+      const dx = z.x - from.x, dy = z.y + 1 - from.y, dz = z.z - from.z, d = Math.hypot(dx, dy, dz), c = (dx * this.fwd.x + dy * this.fwd.y + dz * this.fwd.z) / d; if (c < 0.982 || d > 260) continue;
+      let n = 0; for (const o of zs) if (Math.abs(o.x - z.x) < 8 && Math.abs(o.z - z.z) < 8) n++; const s = n * (c - 0.97) * (z === this.active.lock ? 1.4 : 1); if (s > bs && this.g.world.los(from.x, from.y, from.z, z.x, z.y + 1.2, z.z)) { bs = s; best = z; }
+    } return best;
+  }
+
+  flyGunship(dt, inp, A, cam, S) {
+    this.orbit += dt * 0.085; const f = this.focus; f.x = clamp(f.x + inp.r * dt * 26, -80, 80); f.z = clamp(f.z - inp.f * dt * 26, -225, 225);
+    this.pos.set(f.x + Math.cos(this.orbit) * 105, 112, f.z + Math.sin(this.orbit) * 105);
+    this.aimYaw -= inp.dx * 0.0011; this.aimPitch = clamp(this.aimPitch - inp.dy * 0.0011, -0.6, 0.55); this.aimYaw = clamp(this.aimYaw, -0.75, 0.75);
+    const base = Math.atan2(this.pos.x - f.x, this.pos.z - f.z), bp = -Math.atan2(112, 105);
+    this.yaw = base + Math.PI / 2; this.pitch = 0; this.roll = 0.3;
+    const jit = A.trauma * 0.02; cam.rotation.set(bp + this.aimPitch + (Math.random() - 0.5) * jit, base + this.aimYaw + (Math.random() - 0.5) * jit, 0, 'YXZ'); cam.position.copy(this.pos); this.fwd.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    const c = this.craft('me', 'gunship'); c.mesh.visible = false; A.sel = A.sel ?? 0; if (inp.num) A.sel = clamp(inp.num - 1, 0, 2); if (inp.wheel) A.sel = (A.sel + (inp.wheel > 0 ? 1 : 2)) % 3; if (inp.altPressed) A.sel = (A.sel + 1) % 3;
+    const K = ['g25', 'g40', 'g105'][A.sel], rate = { g25: 0.075, g40: 0.5, g105: 2.6 }[K]; A.aim = this.cast(this.pos, this.fwd); this.g.fov = lerp(this.g.fov, inp.zoom ? 16 : 30, 1 - Math.exp(-dt * 9));
+    if (inp.fire && A.ammo[K] > 0 && !(A.cool[K] > 0)) {
+      A.cool[K] = rate; A.ammo[K]--; const d = this.fwd.clone(), sp = K === 'g25' ? 0.014 : 0.004; d.x += (Math.random() - 0.5) * sp; d.y += (Math.random() - 0.5) * sp; d.z += (Math.random() - 0.5) * sp; d.normalize(); const h = this.cast(this.pos, d); A.trauma = Math.min(1.6, A.trauma + { g25: 0.12, g40: 0.5, g105: 1.6 }[K]);
+      const from = this.pos.clone().addScaledVector(this.fwd, 6); from.y -= 2; S.play(K === 'g25' ? 'brrt' : 'boom', null, null, { r: K === 'g105' ? 5 : 2.4 });
+      if (h) { this.g.fx.tracer(f3(from), f3(h), [9, 9, 9], K === 'g25' ? 0.12 : 0.4, K === 'g25' ? 480 : 260); setTimeout(() => this.active === A && this.queue(K, h), h.distanceTo(from) / (K === 'g25' ? 0.48 : 0.26)); }
+    }
+  }
+
+  rocket(from, to, kind, A) { const mesh = new THREE.Mesh(this.geo.agm, this.mat); mesh.position.copy(from); this.g.gfx.scene.add(mesh); this.rockets.push({ mesh, to: to.clone(), kind, A, v: 40, t: 0 }); }
+
+  // Rockets in flight and other players' aircraft.
+  tick(dt) {
+    this.rockets = this.rockets.filter(r => { r.t += dt; r.v = Math.min(190, r.v + dt * 260); const d = r.to.clone().sub(r.mesh.position), l = d.length(); r.mesh.lookAt(r.mesh.position.clone().sub(d)); if (l < r.v * dt + 1 || r.t > 5) { if (this.active === r.A) this.queue(r.kind, r.to); this.g.gfx.scene.remove(r.mesh); return false; } r.mesh.position.addScaledVector(d, r.v * dt / l); this.g.fx.trail(r.mesh.position.x, r.mesh.position.y, r.mesh.position.z, 0.9); return true; });
+    for (const [id, c] of this.crafts) { if (id === 'me' || !c.to) continue; if (this.g.time - c.seen > 2) { this.drop(id); continue; } const k = 1 - Math.exp(-dt * 12), a = c.to; c.mesh.position.lerp(this.v.set(a[0], a[1], a[2]), k); this.e.set(a[4], a[3], a[5]); c.mesh.quaternion.slerp(this.q.setFromEuler(this.e), k); if (c.k === 'cruise' && Math.random() < 0.6) this.g.fx.trail(c.mesh.position.x, c.mesh.position.y, c.mesh.position.z, 1.2); }
+  }
+}
