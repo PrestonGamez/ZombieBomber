@@ -89,7 +89,7 @@ const bodyMat = zombie => patch(new THREE.MeshStandardMaterial({ vertexColors: t
   emissive: `totalEmissiveRadiance += vec3(uHeat) * ${zombie ? '5.0 * step(-0.5, vFx.y)' : '1.6'}; // bodies glow through the gunship's thermal camera
     float rim = pow(1.0 - clamp(abs(dot(normalize(vViewPosition), normal)), 0.0, 1.0), 3.0);
     totalEmissiveRadiance += diffuseColor.rgb * rim * ${zombie ? 'vec3(0.5, 0.95, 1.4)' : 'vec3(0.7, 1.3, 2.2)'} * 0.9; totalEmissiveRadiance += diffuseColor.rgb * 0.22 * vec3(0.7, 0.85, 1.25);
-    ${zombie ? 'float live = step(-0.5, vFx.y); totalEmissiveRadiance += vec3(0.05, 0.42, 0.04) * rim * live; float ve = 1.0 - abs(texture2D(uNoise, puv * 1.15 + 0.27).g * 2.0 - 1.0); totalEmissiveRadiance += vec3(0.16, 1.7, 0.08) * vFx.x * step(0.962, ve) * (0.7 + 0.3 * sin(uTime * 5.0 + vW.x)); totalEmissiveRadiance += diffuseColor.rgb * max(vFx.y, 0.0) * vec3(3.0, 1.1, 0.5) * (0.4 + 0.6 * step(0.5, px1));' : ''}`,
+    ${zombie ? 'float live = step(-0.5, vFx.y); totalEmissiveRadiance += vec3(0.07, 0.62, 0.06) * rim * live; float ve = 1.0 - abs(texture2D(uNoise, puv * 1.15 + 0.27).g * 2.0 - 1.0); totalEmissiveRadiance += vec3(0.16, 1.7, 0.08) * vFx.x * step(0.962, ve) * (0.7 + 0.3 * sin(uTime * 5.0 + vW.x)); totalEmissiveRadiance += diffuseColor.rgb * max(vFx.y, 0.0) * vec3(3.0, 1.1, 0.5) * (0.4 + 0.6 * step(0.5, px1));' : ''}`,
 });
 
 class Crowd {
