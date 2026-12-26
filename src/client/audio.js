@@ -11,6 +11,11 @@ export class Sound {
     const o = c.createOscillator(), og = c.createGain(); o.type = 'sine'; o.frequency.value = 46; og.gain.value = 0.05; o.connect(og).connect(this.out); o.start();
   }
   setVolume(v) { this.vol = v; if (this.out) this.out.gain.value = v; }
+  // Your drone's rotors: one steady hum that follows the throttle. v 0 turns it off.
+  hum(v, f = 1) {
+    if (!this.ctx) return; const c = this.ctx; if (!this.rotor) { if (!v) return; const g = c.createGain(), lp = c.createBiquadFilter(); g.gain.value = 0; lp.type = 'lowpass'; lp.frequency.value = 1100; lp.connect(g).connect(this.out); this.rotor = { g, os: [176, 181, 264].map(h => { const o = c.createOscillator(); o.type = 'sawtooth'; o.connect(lp); o.start(); return [o, h]; }) }; }
+    this.rotor.g.gain.setTargetAtTime(v * 0.05, c.currentTime, 0.08); for (const [o, h] of this.rotor.os) o.frequency.setTargetAtTime(h * f, c.currentTime, 0.07);
+  }
   // Distance gain and stereo pan for a world position. null = in your head.
   bus(x, z, ref = 12, gain = 1) {
     const c = this.ctx, g = c.createGain(); let v = gain, pan = 0;
@@ -28,6 +33,12 @@ export class Sound {
         this.burst(b, { f0: (o.quiet ? 900 : K[0]) * pi, f1: 220, dur: K[1], g: 0.9 }); if (!o.quiet) this.burst(b, { f0: 6000, f1: 2500, dur: 0.03, g: 0.5, type: 'highpass' }); this.tone(b, { f0: K[2] * pi, f1: 42, dur: K[1] * 0.7, g: 0.9 });
         if (x == null && !o.quiet) this.burst(b, { t: 0.05, f0: 700, f1: 160, dur: 0.45, g: 0.13 }); break; }
       case 'boom': { b = B(38, 1.1 * Math.min(1.3, (o.r || 7) / 8)); if (!b) return; this.burst(b, { f0: 1500, f1: 60, dur: 1.5, g: 1.1 }); this.tone(b, { f0: 110, f1: 24, dur: 0.9, g: 1.2 }); this.burst(b, { f0: 5000, f1: 900, dur: 0.09, g: 0.7 }); break; }
+      case 'launch': b = B(20, x == null ? 0.7 : 0.9); if (!b) return; if (o.w === 'mgl') { this.tone(b, { f0: 190, f1: 60, dur: 0.16, g: 1.1 }); this.burst(b, { f0: 1100, f1: 220, dur: 0.14, g: 0.9 }); break; } this.burst(b, { f0: 3800, f1: 260, dur: 0.75, g: 1.1 }); this.tone(b, { f0: 130, f1: 38, dur: 0.4, g: 1 }); this.burst(b, { t: 0.08, f0: 1400, f1: 500, dur: 1.1, g: 0.4, type: 'bandpass', q: 1.4 }); break;
+      case 'stun': b = B(30, 0.9); if (!b) return; this.burst(b, { f0: 7000, f1: 900, dur: 0.16, g: 1.2 }); this.tone(b, { f0: 210, f1: 60, dur: 0.18, g: 0.9 }); this.tone(b, { t: 0.05, f0: 3100, f1: 3000, dur: 1.3, g: 0.09 }); break;
+      case 'sizzle': b = B(20, 0.7); if (!b) return; this.burst(b, { f0: 6500, f1: 2600, dur: 1.6, g: 0.6, type: 'highpass' }); this.burst(b, { f0: 900, f1: 200, dur: 0.6, g: 0.9 }); break;
+      case 'stick': b = B(8, 0.5); if (!b) return; this.burst(b, { f0: 900, f1: 260, dur: 0.07, g: 1 }); this.tone(b, { t: 0.12, f0: 2300, f1: 2280, dur: 0.05, g: 0.35, type: 'square' }); break;
+      case 'beep': b = B(1, 0.2); for (const t of [0, 0.09]) this.tone(b, { t, f0: 2600, f1: 2580, dur: 0.05, g: 0.6, type: 'square' }); break;
+      case 'buzz': b = B(7, 0.35); if (b) for (const f of [188, 251]) this.tone(b, { f0: f, f1: f * 1.02, dur: 0.24, g: 0.3, type: 'sawtooth', a: 0.06 }); break;
       case 'brrt': b = this.bus(null, null, 1, 0.34); this.burst(b, { f0: 900, f1: 380, dur: 0.12, g: 1 }); this.tone(b, { f0: 74, f1: 62, dur: 0.12, g: 0.7, type: 'sawtooth' }); break;
       case 'thump': b = B(60, 0.5); if (b) { this.tone(b, { f0: 95, f1: 40, dur: 0.16, g: 1 }); this.burst(b, { f0: 1200, f1: 200, dur: 0.12, g: 0.6 }); } break;
       case 'hit': b = B(1, 0.22); this.tone(b, { f0: o.head ? 1900 : 1150, f1: o.head ? 1500 : 900, dur: 0.05, g: 0.8, type: 'triangle' }); break;

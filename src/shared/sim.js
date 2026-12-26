@@ -1,7 +1,7 @@
 // Authoritative game simulation. Runs in a Web Worker on the host's machine; solo play uses the same path.
 import {
   TICK, POINT_RADIUS, PLAYER_HP, SOLDIER_HP, ZTYPES, ZSTATE, CLASSES, ROSTER, POWERS, BLASTS, MUTATIONS, PERKS, PERK_SLOTS, DIFFICULTY, MAX_ZOMBIES, MAX_PLAYERS,
-  SIDES, POINTS, CENTER, START_FRONT, REACH, pointAt, defOf, pushOf, sideOf, held, WEAPON_IDS, clamp, angDiff,
+  SIDES, POINTS, CENTER, START_FRONT, REACH, pointAt, defOf, pushOf, sideOf, held, WEAPON_IDS, GADGETS, DEFAULT_LOADOUT, cleanGear, packOf, clamp, angDiff,
 } from './config.js';
 import { buildLayout, groundH, PX, PZ, BOUND_X, BOUND_Z } from './layout.js';
 import { CollisionWorld } from './physics.js';
@@ -29,11 +29,11 @@ export class Sim {
     this.saved = 0; this.lost = 0;
     this.zombies = []; this.zid = 1; this.byId = new Map();
     this.spawnAcc = 0; this.wave = 0; this.surge = false; this.surgeT = 24; this.grace = SIDES.map(() => 0); this.metaT = 0; this.focus = [0];
-    this.timers = []; this.mutCd = 0;
+    this.timers = []; this.mutCd = 0; this.fires = []; this.charges = []; this.chargeId = 1;
     this.soldiers = ROSTER.map(([name, cls], id) => ({ id, name, cls, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, hp: SOLDIER_HP, maxhp: SOLDIER_HP, dead: false, respawnAt: 0, ctrl: null, ctrlIdx: 0, flags: 0, weapon: 0, post: null, tgt: null, face: 0, look: 0, fireT: 0, lastHurt: -99, vy: 0, busyUntil: 0 }));
     this.assignPosts();
     for (const s of this.soldiers) this.placeAt(s, s.post.x, s.post.y, s.post.z);
-    for (const p of this.players.values()) { p.soldier = null; p.supply = 120; p.kills = 0; p.deaths = 0; p.caps = 0; p.power = null; }
+    for (const p of this.players.values()) { p.soldier = null; p.supply = 120; p.kills = 0; p.deaths = 0; p.caps = 0; p.power = null; p.bag = {}; }
   }
 
   // ---- players -------------------------------------------------------------------------------
@@ -41,14 +41,14 @@ export class Sim {
     if (this.players.size >= MAX_PLAYERS && !this.players.has(id)) return false;
     const used = new Set([...this.players.values()].map(p => p.idx));
     let idx = 0; while (used.has(idx)) idx++;
-    this.players.set(id, { id, idx, name: String(name || 'Survivor').slice(0, 16), soldier: null, supply: 120, kills: 0, deaths: 0, caps: 0, perks: [], power: null });
-    this.emit(id, { t: 'welcome', idx, over: this.over });
+    this.players.set(id, { id, idx, name: String(name || 'Survivor').slice(0, 16), soldier: null, supply: 120, kills: 0, deaths: 0, caps: 0, perks: [], gear: DEFAULT_LOADOUT().gear, bag: {}, power: null });
+    this.emit(id, { t: 'welcome', idx, over: this.over }); for (const c of this.charges) this.emit(id, this.chargeMsg(c));
     this.sendMeta();
     return true;
   }
   removePlayer(id) {
     const p = this.players.get(id); if (!p) return;
-    this.release(p); this.players.delete(id); this.sendMeta();
+    this.release(p); this.players.delete(id); for (const c of this.charges.filter(q => q.p === id)) this.lift(c); this.sendMeta();
   }
   release(p) {
     if (!p.soldier) return;
@@ -80,20 +80,26 @@ export class Sim {
         for (const [zid, dmg, head, dx, dz] of m.h.slice(0, 24)) { const q = this.byId.get(zid); if (q && m.burn) { q.burnT = 3; q.burnBy = id; } const z = this.byId.get(zid); if (z && num(dmg)) this.damageZombie(z, clamp(dmg, 0, 700), { pid: id, head: !!head, dx: dx || 0, dz: dz || 0, w: m.w }); }
         break;
       case 'shot': this.emit(null, { t: 'shot', p: id, s: s ? s.id : -1, w: m.w, e: m.e }); break;
-      case 'throw': this.emit(null, { t: 'throw', p: id, a: m.a, v: m.v }); break;
-      case 'load': if (Array.isArray(m.perks)) p.perks = m.perks.filter(k => PERKS[k]).slice(0, PERK_SLOTS); break;
-      case 'boom': { // grenades and everything fired from a strike
+      case 'throw': this.emit(null, { t: 'throw', p: id, k: m.k, a: m.a, v: m.v }); break;
+      case 'load': if (Array.isArray(m.perks)) p.perks = m.perks.filter(k => PERKS[k]).slice(0, PERK_SLOTS); p.gear = cleanGear(m.gear); break;
+      case 'boom': { // grenades, rockets and everything fired from a strike
         const list = Array.isArray(m.a) ? m.a.slice(0, 12) : [];
         for (const a of list) {
           if (!Array.isArray(a) || !a.slice(0, 3).every(num) || !BLASTS[m.k]) continue;
-          if (!m.k.startsWith('grenade')) { if (!p.power || !(p.power.ammo[m.k] > 0)) continue; p.power.ammo[m.k]--; }
+          if (BLASTS[m.k].gear) { if (m.k === 'c4' || m.k === 'claymore' || !this.take(p, m.k)) continue; } else { if (!p.power || !(p.power.ammo[m.k] > 0)) continue; p.power.ammo[m.k]--; }
           this.explode(a[0], a[1], a[2], m.k, id);
         }
         break;
       }
+      case 'place': { // C4 and claymores stay on the host, so they still work if the player is busy flying
+        if (!GADGETS[m.k] || m.k !== p.gear.gadget || m.k === 'drone' || !Array.isArray(m.a) || !Array.isArray(m.n) || ![...m.a.slice(0, 3), ...m.n.slice(0, 3), m.w].every(num) || !s || Math.hypot(m.a[0] - s.x, m.a[2] - s.z) > 40 || !this.take(p, m.k)) return;
+        const mine = this.charges.filter(c => c.p === id); if (mine.length >= 6) this.lift(mine[0]);
+        const c = { id: this.chargeId++, p: id, k: m.k, x: m.a[0], y: m.a[1], z: m.a[2], n: m.n.slice(0, 3), w: m.w, arm: this.time + 0.8 }; this.charges.push(c); this.emit(null, this.chargeMsg(c)); break;
+      }
+      case 'det': this.charges.filter(c => c.p === id && c.k === 'c4').forEach((c, i) => this.after(i * 0.13, () => this.setOff(c))); break;
       case 'power': {
         const k = POWERS[m.k];
-        if (!k || !s || p.power || p.supply < k.cost || this.over) { this.emit(id, { t: 'powerNo' }); return; }
+        if (!k || !s || p.power || p.supply < k.cost || this.over || (k.gadget && (p.gear.gadget !== m.k || !this.take(p, GADGETS[m.k].blast)))) { this.emit(id, { t: 'powerNo' }); return; }
         p.supply -= k.cost; p.power = { k: m.k, ammo: { ...k.ammo }, until: this.time + k.time + 5 };
         s.busyUntil = p.power.until; // your body is covered while you fly
         this.emit(null, { t: 'power', p: id, k: m.k, x: s.x, z: s.z }); this.sendMeta(); break;
@@ -104,14 +110,38 @@ export class Sim {
     }
   }
 
+  // One item out of a player's pack, if there is one. It refills on its own, and one spare allows for lag.
+  take(p, blast) {
+    const G = packOf(p.gear, p.perks)[blast]; if (!G) return false;
+    const b = p.bag[blast] ||= { n: G.max + 1, t: this.time }; b.n = Math.min(G.max + 1, b.n + (this.time - b.t) / G.refill); b.t = this.time;
+    if (b.n < 0.9) return false; b.n--; return true;
+  }
+  chargeMsg(c) { return { t: 'place', id: c.id, p: c.p, k: c.k, a: [c.x, c.y, c.z], n: c.n, w: c.w }; }
+  lift(c) { this.charges = this.charges.filter(q => q !== c); this.emit(null, { t: 'gone', id: c.id }); }
+  setOff(c) {
+    if (!this.charges.includes(c)) return; this.lift(c);
+    const f = c.k === 'claymore' ? 1.6 : 0.3; this.explode(c.x - Math.sin(c.w) * (c.k === 'claymore' ? f : 0) + c.n[0] * 0.3, c.y + 0.4, c.z - Math.cos(c.w) * (c.k === 'claymore' ? f : 0) + c.n[2] * 0.3, c.k, c.p);
+  }
+  // Claymores watch the ground in front of them. Thermite burns whoever walks through it.
+  stepGear() {
+    for (const c of this.charges) if (c.k === 'claymore' && c.arm < this.time) for (const z of this.zombies) {
+      const dx = z.x - c.x, dz = z.z - c.z, d = Math.hypot(dx, dz); if (z.dead || d > 4.2 || Math.abs(z.y - c.y) > 2.5) continue;
+      if (d < 0.8 || (-Math.sin(c.w) * dx - Math.cos(c.w) * dz) / d > 0.45) { this.setOff(c); break; }
+    }
+    this.fires = this.fires.filter(f => f.until > this.time);
+    for (const f of this.fires) for (const z of this.zombies) if (!z.dead && Math.hypot(z.x - f.x, z.z - f.z) < f.r && Math.abs(z.y - f.y) < 3) { z.burnT = Math.max(z.burnT, 1.2); z.burnBy = f.pid; }
+  }
+
   after(d, fn) { this.timers.push({ at: this.time + d, fn }); }
 
   explode(x, y, z, kind, pid) {
-    const { r, dmg } = BLASTS[kind];
+    const B = BLASTS[kind], dmg = B.dmg, r = B.r * (B.gear && this.players.get(pid)?.perks.includes('bombs') ? 1.25 : 1);
     this.emit(null, { t: 'boom', x, y, z, r, k: kind });
+    if (B.fire) this.fires.push({ x, y: Math.max(0, y - 1), z, r, until: this.time + B.fire, pid });
     for (const q of [...this.zombies]) {
       if (q.dead) continue;
       const d = Math.hypot(q.x - x, q.z - z, q.y + 1 - y);
+      if (d < r && B.stun && q.state !== ZSTATE.LEAP && q.state !== ZSTATE.RISE) { q.state = ZSTATE.STUN; q.st = B.stun * (q.type === 2 ? 0.5 : 1) * (0.85 + this.rng() * 0.3); }
       if (d < r) this.damageZombie(q, dmg * (1 - (d / r) ** 2 * 0.75), { pid, dx: (q.x - x) / (d + 0.1), dz: (q.z - z) / (d + 0.1), boom: Math.min(2.2, 0.6 + r / 9) });
     }
   }
@@ -134,15 +164,16 @@ export class Sim {
     z.dead = true; this.byId.delete(z.id);
     this.emit(null, { t: 'zd', id: z.id, x: z.x, y: z.y, z: z.z, p: src.pid ?? null, s: src.sid ?? null, h: src.head ? 1 : 0, b: src.boom || 0, dx: src.dx || 0, dz: src.dz || 0, k: z.type });
     const p = src.pid != null && this.players.get(src.pid);
-    if (p) { p.kills++; p.supply = Math.min(999, p.supply + (ZTYPES[z.type].reward + (src.head ? 3 : 0) + (z.evo ? 5 : 0)) * (p.power ? 0.35 : 1) * (p.perks.includes('supply') ? 1.4 : 1)); }
+    if (p) { p.kills++; p.supply = Math.min(999, p.supply + (ZTYPES[z.type].reward + (src.head ? 3 : 0) + (z.evo ? 5 : 0)) * (p.power && !POWERS[p.power.k].gadget ? 0.35 : 1) * (p.perks.includes('supply') ? 1.4 : 1)); }
     if (z.type === 4) this.after(0.05, () => { this.explode(z.x, z.y + 0.9, z.z, 'bomber', src.pid ?? null); this.burst(z); });
   }
 
   burst(z) { for (const o of this.soldiers) if (!o.dead) { const d = Math.hypot(o.x - z.x, o.y - z.y, o.z - z.z); if (d < 4.8) this.damageSoldier(o, ZTYPES[4].dmg * (1 - d / 6), z.x, z.z); } }
 
+  // A soldier whose player is flying something, or still dropping in, is left alone: nothing hunts it and nothing hurts it.
+  covered(s) { return s.ctrl != null && s.busyUntil > this.time; }
   damageSoldier(s, dmg, fx, fz, by) {
-    if (s.dead) return;
-    if (s.ctrl != null && s.busyUntil > this.time) return;
+    if (s.dead || this.covered(s)) return;
     dmg *= s.ctrl != null ? this.diff.dmg * (s.flags & FLAG.BUSY ? 0.35 : 1) : 0.62; // AI squadmates are a bit tougher than they look
     s.hp -= dmg; s.lastHurt = this.time;
     if (s.ctrl != null) this.emit(s.ctrl, { t: 'hurt', d: dmg, x: fx, z: fz, hp: Math.max(0, s.hp / s.maxhp) });
@@ -309,13 +340,13 @@ export class Sim {
       z.x = J[0] + (J[3] - J[0]) * k; z.z = J[2] + (J[5] - J[2]) * k; z.y = J[1] + (J[4] - J[1]) * k + Math.sin(k * Math.PI) * J[6];
       if (z.st <= 0) { z.state = ZSTATE.MOVE; z.y = J[4]; } return;
     }
-    if (z.state === ZSTATE.RISE) { z.st -= dt; if (z.st <= 0) z.state = ZSTATE.MOVE; return; }
+    if (z.state === ZSTATE.RISE || z.state === ZSTATE.STUN) { z.st -= dt; if (z.st <= 0) z.state = ZSTATE.MOVE; return; }
     z.think -= dt;
     if (z.think <= 0) {
       z.think = 0.3 + this.rng() * 0.25;
       let best = null, bd = 26 * 26;
       for (const s of this.soldiers) {
-        if (s.dead || (s.y > 4 && z.type !== 3 && z.type !== 5)) continue;
+        if (s.dead || this.covered(s) || (s.y > 4 && z.type !== 3 && z.type !== 5)) continue;
         let d = (s.x - z.x) ** 2 + (s.z - z.z) ** 2;
         if (s.y > 4) d *= 0.5; if (s.flags & FLAG.QUIET) d *= 2.6;
         if (d < bd && (d < 36 || this.world.los(z.x, 1.6, z.z, s.x, s.y + 1.4, s.z))) { bd = d; best = s; }
@@ -330,7 +361,7 @@ export class Sim {
       if (z.state === ZSTATE.MOVE && Math.hypot(z.x - (z.px ?? 1e9), z.z - (z.pz ?? 1e9)) < 0.12) z.detour = 0.7;
       z.px = z.x; z.pz = z.z;
     }
-    const s = z.tgt && !z.tgt.dead ? z.tgt : null;
+    const s = z.tgt && !z.tgt.dead && !this.covered(z.tgt) ? z.tgt : null;
     let mx = 0, mz = 0, sp = z.speed * (z.haste > 0 ? 1.5 : 1);
     if (z.state === ZSTATE.ATTACK || z.state === ZSTATE.SPIT || z.state === ZSTATE.SCREAM) {
       z.st -= dt;
@@ -396,7 +427,7 @@ export class Sim {
     const live = new Set(); this.fronts.forEach((f, i) => { if (f) live.add(defOf(i, f)).add(pushOf(i, f)); });
     for (const p of this.points) {
       p.humans = 0; p.zombies = 0; let zw = 0, pw = 0;
-      for (const s of this.soldiers) if (!s.dead && s.y < 4.5 && Math.hypot(s.x - p.x, s.z - p.z) < POINT_RADIUS) { p.humans++; pw += s.ctrl != null ? 3 : 1; }
+      for (const s of this.soldiers) if (!s.dead && s.y < 4.5 && Math.hypot(s.x - p.x, s.z - p.z) < POINT_RADIUS) { p.humans++; pw += s.ctrl != null && !this.covered(s) ? 3 : 1; }
       for (const z of this.zombies) if (z.y < 4 && Math.hypot(z.x - p.x, z.z - p.z) < POINT_RADIUS) { p.zombies++; zw += ZTYPES[z.type].weight; }
       if (!live.has(p.id)) continue;
       let v = pw - zw * 0.42; if (p.line === 0 && v > 0) v *= 0.65; // nests take longer to burn out
@@ -451,7 +482,7 @@ export class Sim {
     for (const p of this.players.values()) if (p.power && p.power.until < this.time) { p.power = null; this.emit(null, { t: 'powerEnd', p: p.id }); }
     this.spawner(dt);
     for (const z of this.zombies) if (!z.dead) this.stepZombie(z, dt);
-    this.separate();
+    this.stepGear(); this.separate();
     for (const s of this.soldiers) this.stepSoldier(s, dt);
     this.zombies = this.zombies.filter(z => !z.dead);
     this.stepPoints(dt);

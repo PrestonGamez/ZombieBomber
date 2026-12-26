@@ -9,7 +9,7 @@ import { MODELS, magParts, extr, STEEL, BLACK, POLY } from './gunmodels.js';
 const RED = [9, 0.35, 0.2], BLUE = [0.6, 3.2, 8], DRK = BLACK, MET = STEEL, X = Math.PI / 2;
 
 export function buildGun(id, att = {}) {
-  const m = MODELS[id](), P = [...m.p, ...magParts(m.mag, att.mag)], glow = [];
+  const m = MODELS[id](att.spent), P = [...m.p, ...magParts(m.mag, att.mag)], glow = [];
   const [rz, ry] = m.rail; let sight = ry + 0.024, scoped = false;
   const optic = att.optic || 'iron';
   if (optic === 'iron' && m.iron) { // each gun's own sights
@@ -29,7 +29,7 @@ export function buildGun(id, att = {}) {
   if (att.grip === 'laser') { P.push(cbox(0.026, 0.024, 0.07, DRK, 0, uy - 0.014, -uz)); glow.push([0, uy - 0.014, -uz - 0.037, 0.006]); }
   const flat = P.map(g => { const h = g.index ? g.toNonIndexed() : g; if (h.attributes.uv) h.deleteAttribute('uv'); return h; });
   const lights = glow.map(([k, y, z, r, c = BLUE]) => { const g = k === 'ring' ? new THREE.RingGeometry(r * 0.86, r, 28) : k === 'lens' ? new THREE.CircleGeometry(r, 18).rotateY(Math.PI) : new THREE.BoxGeometry(r * 2, r * 2, 0.0015); const n = g.attributes.position.count, col = new Float32Array(n * 3); for (let i = 0; i < n; i++) col.set(c, i * 3); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); return g.translate(k === 'ring' || k === 'lens' ? 0 : k, y, z); });
-  return { body: mergeGeometries(flat), glow: lights.length ? mergeGeometries(lights.map(g => { const h = g.toNonIndexed(); return h; })) : null, muzzle: new THREE.Vector3(0, m.my, -mz), sight, scoped, glass: optic === 'dot' || optic === 'holo', under: m.hold || m.under, hip: !!m.hip, len: m.muzzle };
+  return { body: mergeGeometries(flat), glow: lights.length ? mergeGeometries(lights.map(g => { const h = g.toNonIndexed(); return h; })) : null, muzzle: new THREE.Vector3(0, m.my, -mz), sight, scoped, glass: optic === 'dot' || optic === 'holo', under: m.hold || m.under, hip: !!m.hip, len: m.muzzle, pose: m.pose };
 }
 export const worldGuns = () => WEAPON_IDS.map(id => buildGun(id).body);
 
@@ -52,6 +52,7 @@ export class ViewModel {
     this.kick = 0; this.kickRot = 0; this.sway = new THREE.Vector2(); this.bob = 0; this.ads = 0; this.eq = 0; this.flashT = 0; this.side = 0;
   }
   equip(def, model) { this.def = def; this.m = model; this.body.geometry = model.body; if (model.glow) { this.glow.geometry = model.glow; this.glow.visible = true; } else this.glow.visible = false; this.eq = 1; this.rh.position.set(0.004, -0.055, 0.03); this.rh.rotation.set(0.42, 0.2, 0); const [uz, uy] = model.under, short = model.len < 0.3; this.lh.position.set(-0.006, short ? -0.075 : uy - 0.035, short ? 0.0 : -uz + 0.03); this.lh.rotation.set(short ? 0.5 : 0.52, short ? -0.5 : -0.42, 0.15); }
+  show(model) { this.m = model; this.body.geometry = model.body; } // same gun, other mesh: the RPG with and without its warhead
   fire(k) { this.kick = Math.min(1.6, this.kick + 0.6 + k * 12); this.kickRot = Math.min(0.2, this.kickRot + k * 2.2); this.side = (Math.random() - 0.5) * k * 1.2; this.flashT = this.def.quiet ? 0.02 : 0.045; this.flash.rotation.z = Math.random() * 6.28; this.flash.scale.setScalar((this.def.quiet ? 0.35 : 0.8 + Math.random() * 0.5) * (this.def.pellets > 1 || this.def.dmg > 100 ? 1.5 : 1)); }
   // st: { dt, ads 0..1, speed, grounded, slide, lookX, lookY, reload 0..1 or -1, time }
   update(st) {
@@ -60,7 +61,7 @@ export class ViewModel {
     this.sway.x += (THREE.MathUtils.clamp(-st.lookX * 0.0011, -0.035, 0.035) - this.sway.x) * Math.min(1, dt * 12); this.sway.y += (THREE.MathUtils.clamp(st.lookY * 0.0011, -0.03, 0.03) - this.sway.y) * Math.min(1, dt * 12);
     const mv = st.grounded ? Math.min(1, st.speed / 7) : 0; this.bob += dt * (6 + st.speed * 0.95); const a = st.ads, h = 1 - a * 0.92;
     const bx = Math.cos(this.bob) * 0.011 * mv * h, by = -Math.abs(Math.sin(this.bob)) * 0.013 * mv * h + Math.sin(st.time * 1.6) * 0.0018 * h;
-    const hip = m.hip ? [0.19, -0.25, -0.5] : m.len < 0.3 ? [0.13, -0.13, -0.46] : [0.165, -0.175, -0.44], aimZ = m.len < 0.3 ? -0.42 : m.scoped ? -0.3 : m.glass ? -0.17 : -0.34; // reflex and holo sights come right up to your eye
+    const hip = m.pose ? m.pose : m.hip ? [0.19, -0.25, -0.5] : m.len < 0.3 ? [0.13, -0.13, -0.46] : [0.165, -0.175, -0.44], aimZ = m.len < 0.3 ? -0.42 : m.scoped ? -0.3 : m.glass ? -0.17 : -0.34; // reflex and holo sights come right up to your eye
     const g = this.gun, r = st.reload >= 0 ? Math.sin(Math.min(1, st.reload * 1.02) * Math.PI) : 0, eq = this.eq * this.eq;
     g.position.set(hip[0] * (1 - a) + bx + this.sway.x * h, (hip[1] * (1 - a) - m.sight * a) + by + this.sway.y * h - eq * 0.25 - r * 0.05, (hip[2] * (1 - a) + aimZ * a) + this.kick * 0.035);
     g.rotation.set(this.kickRot * (1 - a * 0.7) + this.sway.y * 1.2 * h - eq * 0.9 + r * 0.42, this.sway.x * 1.6 * h + (1 - a) * 0.035 + this.side * h, (st.slide ? 0.3 : 0) * h - this.sway.x * 1.5 * h + r * -0.55 + bx * 1.2);

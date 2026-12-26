@@ -1,17 +1,17 @@
 // Phone and tablet controls. The left thumb moves, the right thumb looks, and you can keep looking while you hold any button.
-import { POWERS } from '../shared/config.js';
+import { POWERS, STRIKES, GEAR_LABEL } from '../shared/config.js';
 
 const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const REACH = 46; // how far the thumb travels for full speed
 // What the round buttons do while you fly. Buttons left out are hidden.
-const AIR = { a10: { fire: 'Cannon', aim: 'Missile', jump: 'Faster', duck: 'Slower' }, cruise: { fire: 'Detonate' }, gunship: { fire: 'Fire', aim: 'Next gun', duck: 'Zoom' } };
-const HELP = { a10: 'Left stick steers. Hold Cannon, tap Missile.', cruise: 'Left stick steers into the horde.', gunship: 'Drag to aim. Left stick moves the orbit.' };
+const AIR = { a10: { fire: 'Cannon', aim: 'Missile', jump: 'Faster', duck: 'Slower' }, cruise: { fire: 'Detonate' }, gunship: { fire: 'Fire', aim: 'Next gun', duck: 'Zoom' }, drone: { fire: 'Drop', aim: 'Ram', jump: 'Up', duck: 'Down', reload: 'Return' } };
+const HELP = { a10: 'Left stick steers. Hold Cannon, tap Missile.', cruise: 'Left stick steers into the horde.', gunship: 'Drag to aim. Left stick moves the orbit.', drone: 'Drag to look, left stick flies. The ring shows where a grenade lands.' };
 
 export class Touch {
   constructor(game) {
     this.g = game; this.el = $('touch'); this.stick = $('stick'); this.knob = this.stick.firstElementChild; this.fingers = new Map(); this.move = [0, 0]; this.tray = $('tray'); this.label = {};
     for (const b of this.el.querySelectorAll('#tpad button')) this.label[b.dataset.t] = b.firstElementChild.textContent;
-    this.tray.innerHTML = Object.entries(POWERS).map(([k, p]) => `<button data-t="strike" data-k="${k}">${p.name}<small></small></button>`).join('');
+    this.tray.innerHTML = STRIKES.map(k => `<button data-t="strike" data-k="${k}">${POWERS[k].name}<small></small></button>`).join('');
     const on = (n, f) => this.el.addEventListener(n, e => { if (e.cancelable) e.preventDefault(); for (const t of e.changedTouches) f.call(this, t); }, { passive: false });
     on('touchstart', this.down); on('touchmove', this.drag); on('touchend', this.up); on('touchcancel', this.up);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) return; this.reset(); if (game.touch && ['play', 'power'].includes(game.state) && !game.paused) game.pause(); });
@@ -51,7 +51,8 @@ export class Touch {
     else if (a === 'jump') { g.keys.Space = v; if (v) g.freshJump = true; }
     else if (a === 'duck') { if (air === 'gunship') { if (v) g.keys.ShiftLeft = !g.keys.ShiftLeft; } else g.keys.ShiftLeft = v; }
     else if (!v) return;
-    else if (a === 'reload') g.reload(); else if (a === 'nade') g.throwNade(); else if (a === 'gun') g.swap(+b.dataset.n);
+    else if (a === 'reload') { if (air) g.powers.home(); else g.reload(); } else if (a === 'nade') g.throwNade(); else if (a === 'gadget') g.useGadget(); else if (a === 'blow') g.gear.blow();
+    else if (a === 'gun') { const n = +b.dataset.n; if (n === 2) g.heavy(); else g.swap(n); }
     else if (a === 'map') { if (g.state === 'play') g.openMap(); } else if (a === 'pause') g.pause();
     else if (a === 'strikes') this.tray.hidden = !this.tray.hidden;
     else if (a === 'strike') { this.tray.hidden = true; g.callPower(b.dataset.k); }
@@ -59,7 +60,7 @@ export class Touch {
   reset() { for (const f of this.fingers.values()) f.b?.classList.remove('held'); this.fingers.clear(); this.move = [0, 0]; this.place(); this.g.inp.fire = this.g.inp.alt = false; this.g.keys = {}; this.tray.hidden = true; }
 
   // Flying uses the stick to steer, so speed moves to buttons.
-  flight(k) { const wing = k !== 'gunship', K = this.g.keys, [x, y] = this.move; return { r: x, f: wing ? (K.Space ? 1 : 0) - (K.ShiftLeft ? 1 : 0) : y, p: wing ? -y : 0, zoom: !wing && !!K.ShiftLeft }; }
+  flight(k) { const wing = k !== 'gunship', K = this.g.keys, [x, y] = this.move; if (k === 'drone') return { r: x, f: y, u: (K.Space ? 1 : 0) - (K.ShiftLeft ? 1 : 0), p: 0 }; return { r: x, f: wing ? (K.Space ? 1 : 0) - (K.ShiftLeft ? 1 : 0) : y, p: wing ? -y : 0, zoom: !wing && !!K.ShiftLeft }; }
 
   // Keeps labels and lit buttons in step with the game. Called every frame, writes only on change.
   frame() {
@@ -71,6 +72,10 @@ export class Touch {
     if (this.aim !== aim) { this.aim = aim; b.classList.toggle('aiming', aim); $('taim').classList.toggle('lit', aim); }
     const zoom = air === 'gunship' && !!g.keys.ShiftLeft; if (this.zoom !== zoom) { this.zoom = zoom; $('tduck').classList.toggle('lit', zoom); }
   }
-  guns() { const g = this.g; g.guns.forEach((G, i) => { const b = $('tguns').children[i]; b.classList.toggle('on', i === g.slot); b.classList.toggle('low', g.ammo[i] <= G.mag * 0.25); b.children[0].textContent = G.name; b.children[1].textContent = g.ammo[i]; }); $('tnade').lastElementChild.textContent = g.nade; $('tnade').classList.toggle('none', !g.nade); }
+  guns() {
+    const g = this.g, P = g.gear; g.guns.forEach((G, i) => { const b = $('tguns').children[i], n = i === 2 ? P.heavy.loaded + P.heavy.n : g.ammo[i]; b.classList.toggle('on', i === g.slot); b.classList.toggle('low', i === 2 ? !n : n <= G.mag * 0.25); b.children[0].textContent = G.name; b.children[1].textContent = n || (i === 2 ? `${P.wait(P.heavy)} s` : 0); });
+    for (const [id, t, name, p] of [['tnade', 'nade', GEAR_LABEL[g.load.gear.nade], P.nade], ['tgadget', 'gadget', GEAR_LABEL[g.load.gear.gadget], P.gadget]]) { const b = $(id); this.label[t] = name; if (!this.air) b.firstElementChild.textContent = name; b.lastElementChild.textContent = p.n || `${P.wait(p)} s`; b.classList.toggle('none', !p.n); }
+    this.label.blow = P.wired ? 'Blow' : ''; if (!this.air) $('tblow').hidden = !P.wired;
+  }
   supply(u) { let any = false; for (const el of this.tray.children) { const c = POWERS[el.dataset.k].cost, ok = u >= c; any ||= ok; el.classList.toggle('ok', ok); el.lastChild.textContent = ok ? 'Ready' : `${u} of ${c} supply`; } $('tstrikes').classList.toggle('ok', any); }
 }

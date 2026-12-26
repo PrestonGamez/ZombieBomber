@@ -1,10 +1,10 @@
-// Strikes you fly yourself: A-10, cruise missile, AC-130. The pilot's client flies; the host checks ammo and deals damage.
+// Everything you fly yourself: A-10, cruise missile, AC-130 and the drone from your pack. The pilot's client flies; the host checks ammo and deals damage.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three';
-import { POWERS, clamp, lerp } from '../shared/config.js';
+import { POWERS, BLASTS, clamp, lerp } from '../shared/config.js';
 import { cbox, ccyl } from './city.js';
 import { patch } from './gfx.js';
-import { BOUND_X, BOUND_Z } from '../shared/layout.js';
+import { BOUND_X, BOUND_Z, groundH } from '../shared/layout.js';
 
 const X = Math.PI / 2, flat = a => mergeGeometries(a.map(g => { const h = g.index ? g.toNonIndexed() : g; if (h.attributes.uv) h.deleteAttribute('uv'); return h; }));
 const GR = 0x6d7a86, D = 0x2a3038, L = 0x98a5b0;
@@ -21,7 +21,8 @@ function gunship() { return flat([ccyl(2.1, 2.1, 17, 16, GR, 0, 0, 0, X), ccyl(0
 function missile() { return flat([ccyl(0.28, 0.28, 3.6, 12, L, 0, 0, 0, X), ccyl(0.02, 0.28, 0.8, 12, D, 0, 0, -2.2, -X), cbox(2.4, 0.05, 0.7, GR, 0, 0, 0.3), cbox(1.0, 0.05, 0.4, GR, 0, 0, 1.6), cbox(0.05, 1.0, 0.4, GR, 0, 0, 1.6), cbox(0.3, 0.02, 0.4, 0x2f9dff, 0, 0.28, -0.4)]); }
 function agm() { return flat([ccyl(0.15, 0.15, 2.3, 10, L, 0, 0, 0, X), ccyl(0.02, 0.15, 0.4, 10, D, 0, 0, -1.35, -X), cbox(0.7, 0.03, 0.4, GR, 0, 0, 0.8), cbox(0.03, 0.7, 0.4, GR, 0, 0, 0.8)]); }
 
-const WATCH = 5; // seconds to watch a cruise missile land
+const WATCH = { cruise: 5, drone: 3 }; // seconds to watch it land
+const RANGE = 120, CEILING = 42; // how far the drone can go from you, and how high
 const f3 = v => [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)];
 
 export class Powers {
@@ -30,30 +31,34 @@ export class Powers {
     this.geo = { a10: a10(), gunship: gunship(), cruise: missile(), agm: agm() };
     this.crafts = new Map(); this.rockets = []; this.active = null; this.pos = new THREE.Vector3(); this.fwd = new THREE.Vector3(); this.q = new THREE.Quaternion(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); this.v = new THREE.Vector3();
   }
-  craft(id, k) { let c = this.crafts.get(id); if (!c || c.k !== k) { if (c) this.g.gfx.scene.remove(c.mesh); const mesh = new THREE.Mesh(this.geo[k], this.mat); mesh.castShadow = true; mesh.frustumCulled = false; this.g.gfx.scene.add(mesh); c = { k, mesh, to: null, seen: 0 }; this.crafts.set(id, c); } return c; }
+  craft(id, k) { let c = this.crafts.get(id); if (!c || c.k !== k) { if (c) this.g.gfx.scene.remove(c.mesh); let mesh; if (k === 'drone') mesh = this.g.gear.drone(); else { mesh = new THREE.Mesh(this.geo[k], this.mat); mesh.castShadow = true; mesh.frustumCulled = false; this.g.gfx.scene.add(mesh); } c = { k, mesh, to: null, seen: 0 }; this.crafts.set(id, c); } return c; }
   drop(id) { const c = this.crafts.get(id); if (c) { this.g.gfx.scene.remove(c.mesh); this.crafts.delete(id); } }
-  remote(id, k, a) { const c = this.craft(id, k); c.to = a; c.seen = this.g.time; if (!c.init) { c.init = true; c.mesh.position.set(a[0], a[1], a[2]); this.g.sound.play('flyby'); } }
+  remote(id, k, a) { if (!POWERS[k] || !Array.isArray(a)) return; const c = this.craft(id, k); c.to = a; c.seen = this.g.time; if (!c.init) { c.init = true; c.mesh.position.set(a[0], a[1], a[2]); this.g.sound.play(k === 'drone' ? 'buzz' : 'flyby', a[0], a[2]); } }
 
   begin(k, sx, sz, yaw = 0) {
-    const P = POWERS[k], back = d => [sx + Math.sin(yaw) * d, sz + Math.cos(yaw) * d];
+    if (!POWERS[k]) return; const P = POWERS[k], back = d => [sx + Math.sin(yaw) * d, sz + Math.cos(yaw) * d];
     this.active = { k, t: P.time, ammo: { ...P.ammo }, cool: {}, queue: [], sendT: 0, airT: 0, gun: 0, trauma: 0, speed: k === 'a10' ? 58 : 46, ending: 0 };
     if (k === 'a10') { const [x, z] = back(160); this.pos.set(x, 78, z); this.yaw = yaw; this.pitch = -0.12; this.roll = 0; }
     else if (k === 'cruise') { const [x, z] = back(115); this.pos.set(x, 105, z); this.yaw = yaw; this.pitch = -0.42; this.roll = 0; }
-    else { this.orbit = Math.atan2(Math.cos(yaw), Math.sin(yaw)); const [x, z] = back(-35); this.focus = { x: clamp(x, -140, 140), z: clamp(z, -130, 130) }; this.yaw = 0; this.pitch = -0.9; this.aimYaw = 0; this.aimPitch = 0; }
+    else if (k === 'drone') { // lifts off from beside your head
+      const m = this.g.mover, W = this.g.world; let y = m.y + 2.3; while (y > m.y + 1 && W.overlaps(sx - 0.4, m.y + 1, sz - 0.4, sx + 0.4, y + 0.3, sz + 0.4)) y -= 0.2; this.pos.set(sx, y, sz); this.yaw = yaw; this.pitch = -0.2; this.roll = 0; Object.assign(this.active, { home: this.pos.clone(), v: new THREE.Vector3(0, 1.5, 0), falling: 0, out: 0, far: 0, tilt: new THREE.Vector2() }); this.aimPitch = -0.25; this.g.sound.play('whoosh'); return;
+    } else { this.orbit = Math.atan2(Math.cos(yaw), Math.sin(yaw)); const [x, z] = back(-35); this.focus = { x: clamp(x, -140, 140), z: clamp(z, -130, 130) }; this.yaw = 0; this.pitch = -0.9; this.aimYaw = 0; this.aimPitch = 0; }
     this.g.sound.play('flyby');
   }
-  end(tell = true) { if (!this.active) return; this.flush(); if (tell) this.g.send({ t: 'powerEnd' }); this.active = null; this.drop('me'); this.g.powerDone(); }
+  // Calls the drone back. Waits for grenades that are still falling.
+  home() { const A = this.active; if (A?.k === 'drone' && !A.ending) A.leave = true; }
+  end(tell = true) { if (!this.active) return; this.flush(); this.g.sound.hum(0); if (this.land) this.land.visible = false; if (tell) this.g.send({ t: 'powerEnd' }); this.active = null; this.drop('me'); this.g.powerDone(); }
   queue(k, p) { this.active.queue.push([k, f3(p)]); }
   flush() { const A = this.active; if (!A || !A.queue.length) return; const by = {}; for (const [k, p] of A.queue) (by[k] ||= []).push(p); for (const k in by) for (let i = 0; i < by[k].length; i += 12) this.g.send({ t: 'boom', k, a: by[k].slice(i, i + 12) }); A.queue = []; }
   cast(o, d, max = 900) { const h = this.g.world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, max); return h.any ? new THREE.Vector3().copy(o).addScaledVector(d, h.t) : null; }
 
   update(dt, inp) {
     const A = this.active, cam = this.g.gfx.camera, S = this.g.sound; A.t -= dt; for (const k in A.cool) A.cool[k] -= dt; A.trauma *= Math.exp(-dt * 9);
-    if (A.k === 'gunship') this.flyGunship(dt, inp, A, cam, S); else this.flyWing(dt, inp, A, cam, S);
+    if (A.k === 'gunship') this.flyGunship(dt, inp, A, cam, S); else if (A.k === 'drone') this.flyDrone(dt, inp, A, cam, S); else this.flyWing(dt, inp, A, cam, S);
     if (!this.active) return;
     A.sendT -= dt; if (A.sendT <= 0) { A.sendT = 0.1; this.flush(); }
     A.airT -= dt; if (A.airT <= 0) { A.airT = 0.066; this.g.send({ t: 'air', a: [+this.pos.x.toFixed(1), +this.pos.y.toFixed(1), +this.pos.z.toFixed(1), +this.yaw.toFixed(2), +this.pitch.toFixed(2), +(this.roll || 0).toFixed(2)] }); }
-    if (A.t <= 0 && !A.ending) this.end();
+    if (A.t <= 0 && !A.ending) { if (A.k === 'drone') A.leave = true; else this.end(); }
   }
 
   flyWing(dt, inp, A, cam, S) {
@@ -100,22 +105,52 @@ export class Powers {
 
   // After the hit: a raised view over the blast, so you can watch everything land.
   watch(A, at) {
-    A.at = at.clone(); A.ending = WATCH; A.kills = 0; A.aim = null; A.look = at.clone(); const W = this.g.world, hit = [...this.g.view.zombies.values()].filter(z => Math.hypot(z.x - at.x, z.z - at.z) < 16).slice(0, 16), base = Math.atan2(-this.fwd.x, -this.fwd.z); let best = null, bs = -1e9; // looks back the way the missile came if it can
-    for (const [d, h] of [[20, 13], [16, 11], [25, 17], [14, 15], [11, 18], [18, 30]]) for (const o of [0, 0.4, -0.4, 0.8, -0.8, 1.3, -1.3, 1.9, -1.9, 2.5, -2.5, 3.14]) {
+    A.at = at.clone(); A.span = A.ending = WATCH[A.k]; A.kills = 0; A.aim = null; A.look = at.clone(); const near = A.k === 'drone' ? 0.62 : 1, W = this.g.world, hit = [...this.g.view.zombies.values()].filter(z => Math.hypot(z.x - at.x, z.z - at.z) < 16).slice(0, 16), base = Math.atan2(-this.fwd.x, -this.fwd.z); let best = null, bs = -1e9; // looks back the way the missile came if it can
+    for (const [d, h] of [[20, 13], [16, 11], [25, 17], [14, 15], [11, 18], [18, 30]].map(q => q.map(n => n * near))) for (const o of [0, 0.4, -0.4, 0.8, -0.8, 1.3, -1.3, 1.9, -1.9, 2.5, -2.5, 3.14]) {
       const a = base + o, x = at.x + Math.sin(a) * d, y = Math.max(0, at.y) + h, z0 = at.z + Math.cos(a) * d; if (W.overlaps(x - 1, y - 1, z0 - 1, x + 1, y + 1, z0 + 1)) continue;
       let see = 0; for (const [i, j] of [[0, 0], [9, 0], [-9, 0], [0, 9], [0, -9], [6, 6], [-6, -6], [6, -6], [-6, 6]]) if (W.los(x, y, z0, at.x + i, at.y + 1.6, at.z + j)) see += i || j ? 0.7 : 4; for (const z of hit) if (W.los(x, y, z0, z.x, z.y + 2, z.z)) see += 0.8; // sees the hit, the open ground around it and the crowd that is about to fly
       const s = see - Math.abs(o) * 0.5 - h / d * 1.6; if (s > bs) { bs = s; best = { a, d, h }; }
     }
-    A.view = best || { a: base, d: 14, h: 30 };
+    A.view = best || { a: base, d: 14 * near, h: 30 * near };
   }
   aftermath(dt, inp, A, cam) {
-    A.ending -= dt; const t = WATCH - A.ending, V = A.view, k = 0.5 + 0.5 * (1 - Math.pow(1 - Math.min(1, t / 1.1), 3)), a = V.a + t * 0.045, at = A.at, sh = this.g.fx.shake * 0.35, j = () => (Math.random() - 0.5) * sh; // pulls up and back, then drifts
+    A.ending -= dt; const t = A.span - A.ending, V = A.view, k = 0.5 + 0.5 * (1 - Math.pow(1 - Math.min(1, t / 1.1), 3)), a = V.a + t * 0.045, at = A.at, sh = this.g.fx.shake * 0.35, j = () => (Math.random() - 0.5) * sh; // pulls up and back, then drifts
     cam.up.set(0, 1, 0); cam.position.set(at.x + Math.sin(a) * V.d * k + j(), Math.max(0, at.y) + V.h * k + j(), at.z + Math.cos(a) * V.d * k + j()); 
     let n = 0; const m = this.v.set(0, 0, 0); for (const b of this.g.rag.list) if (b.age < 6 && Math.hypot(b.p[6] - at.x, b.p[8] - at.z) < 26) { m.x += b.p[6]; m.y += b.p[7]; m.z += b.p[8]; n++; } // follows the bodies as they fly
     if (n) m.multiplyScalar(1 / n).lerp(at, 0.4); else m.copy(at); A.look.lerp(m, 1 - Math.exp(-dt * 3)); cam.lookAt(A.look.x, Math.max(at.y, A.look.y * 0.6) + 1.2, A.look.z);
-    this.g.fx.light(at.x, Math.max(0, at.y) + 7, at.z, 0xff9a50, (150 - t * 18) * (0.9 + 0.1 * Math.sin(t * 23)), 1.5, 48); this.g.fov = lerp(this.g.fov, 58, 1 - Math.exp(-dt * 7));
+    this.g.fx.light(at.x, Math.max(0, at.y) + 7, at.z, 0xff9a50, (150 - t * 18) * (A.k === 'drone' ? 0.55 : 1) * (0.9 + 0.1 * Math.sin(t * 23)), 1.5, 48); this.g.fov = lerp(this.g.fov, 58, 1 - Math.exp(-dt * 7));
     if (A.ending <= 0 || (t > 1.2 && inp.firePressed)) this.end();
   }
+
+  // The drone: hovers where you leave it, and lobs its grenades a little ahead of where you look.
+  flyDrone(dt, inp, A, cam, S) {
+    if (A.ending) { this.aftermath(dt, inp, A, cam); return; }
+    const W = this.g.world, c = this.craft('me', 'drone'), v = A.v, sens = 0.0022 * this.g.set.sens, p = this.pos; this.yaw -= inp.dx * sens; this.aimPitch = clamp(this.aimPitch - inp.dy * sens, -1.45, 0.7);
+    const sn = Math.sin(this.yaw), cs = Math.cos(this.yaw); this.fwd.set(-sn * Math.cos(this.aimPitch), Math.sin(this.aimPitch), -cs * Math.cos(this.aimPitch));
+    if (!A.ram) {
+      let wx = -sn * inp.f + cs * inp.r, wz = -cs * inp.f - sn * inp.r, wy = inp.u || 0; const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
+      const dx = p.x - A.home.x, dz = p.z - A.home.z; A.out = Math.hypot(dx, dz); A.far = A.out / RANGE; if (A.far > 1) { const push = (A.far - 1) * 9; wx -= dx / A.out * push; wz -= dz / A.out * push; } if (p.y > CEILING) wy = Math.min(wy, (CEILING - p.y) * 0.5); // the edge of the signal pulls it back
+      const k = 1 - Math.exp(-dt * 3.4); v.x += (wx * 15 - v.x) * k; v.z += (wz * 15 - v.z) * k; v.y += (wy * 8.5 - v.y) * (1 - Math.exp(-dt * 5));
+      if (inp.firePressed && A.ammo.dbomb > 0 && !(A.cool.dbomb > 0)) { A.ammo.dbomb--; A.cool.dbomb = 0.3; A.falling++; this.g.gear.toss('dbomb', [p.x, p.y - 0.25, p.z], this.lob(v), true, A); S.play('mag'); }
+      if (inp.altPressed) { A.ram = 0.01; v.copy(this.fwd).multiplyScalar(Math.max(12, v.length())); S.play('beep'); }
+    } else { A.ram += dt; const sp = Math.min(46, v.length() + dt * 70); this.v.copy(v).normalize().lerp(this.fwd, 1 - Math.exp(-dt * 5)).normalize(); v.copy(this.v).multiplyScalar(sp); }
+    let hit = false; const st = Math.max(1, Math.ceil(v.length() * dt / 0.25)), box = (x, y, z) => y - 0.18 < groundH(x, z) || Math.abs(x) > BOUND_X || Math.abs(z) > BOUND_Z || W.overlaps(x - 0.34, y - 0.16, z - 0.34, x + 0.34, y + 0.16, z + 0.34);
+    for (let i = 0; i < st && !(hit && A.ram); i++) { for (const a of ['x', 'y', 'z']) { const was = p[a]; p[a] += v[a] * dt / st; if (box(p.x, p.y, p.z)) { p[a] = was; v[a] *= -0.15; hit = true; } } if (A.ram) for (const z of this.g.view.zombies.values()) if (Math.hypot(z.x - p.x, z.z - p.z) < 1.1 && p.y > z.y - 0.3 && p.y < z.y + (z.type === 2 ? 3.4 : 2.3)) hit = true; }
+    if (A.ram && (hit || A.ram > 2.5 || (A.ram > 0.25 && (inp.altPressed || inp.firePressed)))) { this.queue('dram', p); this.flush(); this.drop('me'); S.hum(0); this.land.visible = false; this.watch(A, p); return; }
+    if (A.leave && !A.ram && A.falling <= 0) { this.end(); return; }
+    // body leans into the way it is going
+    const f = -(v.x * sn + v.z * cs), r = v.x * cs - v.z * sn; A.tilt.x = lerp(A.tilt.x, -f * 0.032, 1 - Math.exp(-dt * 8)); A.tilt.y = lerp(A.tilt.y, -r * 0.032, 1 - Math.exp(-dt * 8)); this.pitch = A.tilt.x; this.roll = A.tilt.y;
+    this.e.set(this.pitch, this.yaw, this.roll); c.mesh.position.copy(p); c.mesh.position.y += Math.sin(this.g.time * 2.7) * 0.03; c.mesh.quaternion.setFromEuler(this.e); this.spin(c, dt);
+    S.hum(1, 1 + v.length() * 0.012 + (inp.u || 0) * 0.08);
+    // chase camera, pulled in when something is behind it
+    const D = A.ram ? 2.6 : 2, up = 0.66, bx = -this.fwd.x, by = -this.fwd.y, bz = -this.fwd.z, h = W.raycast(p.x, p.y + 0.3, p.z, bx, by, bz, D + 0.3), d = Math.max(0.5, Math.min(D, h.any ? h.t - 0.3 : D)); c.mesh.visible = d > 1.1; cam.up.set(0, 1, 0); cam.position.set(p.x + bx * d, Math.max(groundH(p.x + bx * d, p.z + bz * d) + 0.25, p.y + by * d + up * d / D), p.z + bz * d); const sh = this.g.fx.shake * 0.02; cam.rotation.set(this.aimPitch + (Math.random() - 0.5) * sh, this.yaw + (Math.random() - 0.5) * sh, 0, 'YXZ'); this.g.fov = lerp(this.g.fov, A.ram ? 88 : 74, 1 - Math.exp(-dt * 6));
+    // ring on the street where the next grenade lands
+    if (!this.land) { this.land = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffb52e, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide })); const dot = new THREE.Mesh(new THREE.CircleGeometry(0.05, 12).rotateX(-Math.PI / 2), this.land.material); this.land.add(dot); this.g.gfx.scene.add(this.land); }
+    const q = this.v.copy(p); let [vx, vy, vz] = this.lob(v), y = 0; q.y -= 0.25; for (let i = 0; i < 70; i++) { const s = 0.045; vy -= 19 * s; const len = Math.hypot(vx, vy, vz), H = W.raycast(q.x, q.y, q.z, vx / len, vy / len, vz / len, len * s); if (H.any) { q.x += vx / len * H.t; q.z += vz / len * H.t; y = q.y + vy / len * H.t; break; } q.x += vx * s; q.y += vy * s; q.z += vz * s; y = groundH(q.x, q.z); if (q.y <= y) break; }
+    this.land.visible = A.ammo.dbomb > 0 && !A.ram; this.land.position.set(q.x, y + 0.12, q.z); const s = BLASTS.dbomb.r * 0.5; this.land.scale.set(s, 1, s);
+  }
+  lob(v) { const f = this.fwd; return [v.x * 0.5 + f.x * 9, v.y * 0.3 + Math.min(0, f.y) * 9 - 0.5, v.z * 0.5 + f.z * 9]; }
+  spin(c, dt) { c.rot = (c.rot || 0) + dt * 47; c.mesh.rotors.forEach((r, i) => { r.rotation.y = (i % 3 ? 1 : -1) * c.rot + i; }); }
 
   lockOn(from) {
     let best = null, bs = 0; const zs = [...this.g.view.zombies.values()];
@@ -147,6 +182,6 @@ export class Powers {
   // Rockets in flight and other players' aircraft.
   tick(dt) {
     this.rockets = this.rockets.filter(r => { r.t += dt; r.v = Math.min(190, r.v + dt * 260); const d = r.to.clone().sub(r.mesh.position), l = d.length(); r.mesh.lookAt(r.mesh.position.clone().sub(d)); if (l < r.v * dt + 1 || r.t > 5) { if (this.active === r.A) this.queue(r.kind, r.to); this.g.gfx.scene.remove(r.mesh); return false; } r.mesh.position.addScaledVector(d, r.v * dt / l); this.g.fx.trail(r.mesh.position.x, r.mesh.position.y, r.mesh.position.z, 0.9); return true; });
-    for (const [id, c] of this.crafts) { if (id === 'me' || !c.to) continue; if (this.g.time - c.seen > 2) { this.drop(id); continue; } const k = 1 - Math.exp(-dt * 12), a = c.to; c.mesh.position.lerp(this.v.set(a[0], a[1], a[2]), k); this.e.set(a[4], a[3], a[5]); c.mesh.quaternion.slerp(this.q.setFromEuler(this.e), k); if (c.k === 'cruise' && Math.random() < 0.6) this.g.fx.trail(c.mesh.position.x, c.mesh.position.y, c.mesh.position.z, 1.2); }
+    for (const [id, c] of this.crafts) { if (id === 'me' || !c.to) continue; if (this.g.time - c.seen > 2) { this.drop(id); continue; } const k = 1 - Math.exp(-dt * 12), a = c.to; c.mesh.position.lerp(this.v.set(a[0], a[1], a[2]), k); this.e.set(a[4], a[3], a[5]); c.mesh.quaternion.slerp(this.q.setFromEuler(this.e), k); if (c.k === 'drone') { this.spin(c, dt); if (Math.random() < dt * 5) this.g.sound.play('buzz', c.mesh.position.x, c.mesh.position.z); } if (c.k === 'cruise' && Math.random() < 0.6) this.g.fx.trail(c.mesh.position.x, c.mesh.position.y, c.mesh.position.z, 1.2); }
   }
 }

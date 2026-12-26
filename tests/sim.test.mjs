@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Sim } from '../src/shared/sim.js';
 import { decodeSnapshot } from '../src/shared/protocol.js';
-import { POINTS, ROSTER, CENTER, SIDES, REACH, pointAt, held, mulberry32, resolveGun } from '../src/shared/config.js';
+import { POINTS, ROSTER, CENTER, SIDES, REACH, pointAt, held, mulberry32, resolveGun, cleanGear, packOf, ZSTATE } from '../src/shared/config.js';
 
 const make = (o = {}) => { const ev = []; const s = new Sim({ emit: (to, e) => ev.push([to, e]), rng: mulberry32(3), ...o }); s.ev = ev; return s; };
 const run = (s, sec) => { for (let i = 0; i < sec * 20 && !s.over; i++) s.step(); };
@@ -73,6 +73,40 @@ test('zombies mutate, stalkers reach rooftops, bombers burst', () => {
   s.zombies = []; const k = s.spawnZombie(5, gx, gz, false); k.think = 9; k.cd = 0; k.tgt = s.soldiers[3]; let top = 0;
   for (let i = 0; i < 40; i++) { s.stepZombie(k, 0.05); top = Math.max(top, k.y); } assert.ok(top >= 10, `climbed to ${top}`);
   const b = s.spawnZombie(4, 60, -60, false), w = s.spawnZombie(0, 61, -60, false); s.damageZombie(b, 999, {}); s.time += 1; const due = s.timers; s.timers = []; due.forEach(t => t.fn()); assert.ok(w.dead);
+});
+
+// A player in a soldier on a quiet street, with nothing else spawning.
+const field = (gear, perks = []) => { const s = make(); s.spawner = () => {}; s.addPlayer('a', 'A'); s.handle('a', { t: 'load', perks, gear }); s.handle('a', { t: 'poss', id: 0 }); const m = s.soldiers[0]; s.soldiers.forEach((o, i) => { if (i) o.dead = true, o.respawnAt = 1e9; }); s.p = s.players.get('a'); s.me = m; s.live = (f = 0) => s.handle('a', { t: 'st', id: 0, x: m.x, y: m.y, z: m.z, w: 0, p: 0, f, g: 0 }); s.live(); return s; };
+const booms = (s, k) => s.ev.filter(([, e]) => e.t === 'boom' && e.k === k).length;
+
+test('nothing hunts or hurts a soldier whose player is flying', () => {
+  const s = field({ gadget: 'drone' }), m = s.me, z = s.spawnZombie(1, m.x + 5, m.z, false); z.think = 0; for (let i = 0; i < 20; i++) s.step(); assert.equal(z.tgt, m, 'hunted on foot'); m.hp = m.maxhp;
+  s.handle('a', { t: 'power', k: 'drone' }); assert.equal(s.p.power.k, 'drone'); assert.equal(s.p.supply, 120, 'the drone is free'); for (let i = 0; i < 20 * 20; i++) { s.live(64); s.step(); } // stands right next to them for 20 seconds
+  assert.equal(m.hp, m.maxhp); assert.notEqual(z.tgt, m); s.damageSoldier(m, 50, 0, 0); assert.equal(m.hp, m.maxhp);
+  s.handle('a', { t: 'boom', k: 'dbomb', a: [[z.x, z.y, z.z]] }); assert.equal(s.p.power.ammo.dbomb, 3); assert.ok(z.dead);
+  s.handle('a', { t: 'powerEnd' }); s.live(); s.damageSoldier(m, 50, 0, 0); assert.ok(m.hp < m.maxhp, 'back on your feet, back in danger');
+});
+
+test('gear runs out, refills, and only what you packed works', () => {
+  const s = field({ nade: 'frag', heavy: 'rpg', gadget: 'c4' }), at = [[s.me.x + 60, 0, s.me.z]]; for (let i = 0; i < 9; i++) s.handle('a', { t: 'boom', k: 'grenade', a: at }); assert.equal(booms(s, 'grenade'), 3, 'two, and one spare for lag');
+  s.handle('a', { t: 'boom', k: 'stun', a: at }); s.handle('a', { t: 'boom', k: 'c4', a: at }); assert.equal(booms(s, 'stun') + booms(s, 'c4'), 0); s.time += 14; s.handle('a', { t: 'boom', k: 'grenade', a: at }); s.handle('a', { t: 'boom', k: 'grenade', a: at }); assert.equal(booms(s, 'grenade'), 4);
+  for (let i = 0; i < 9; i++) s.handle('a', { t: 'boom', k: 'rocket', a: at }); assert.equal(booms(s, 'rocket'), 4); s.handle('a', { t: 'power', k: 'drone' }); assert.equal(s.p.power, null);
+  assert.deepEqual(cleanGear({ nade: 'nuke', heavy: 'rifle' }), { nade: 'frag', heavy: 'rpg', gadget: 'drone' }); assert.equal(packOf(cleanGear(), ['bombs']).grenade.max, 4);
+});
+
+test('C4 waits for the signal, claymores go off by themselves', () => {
+  let s = field({ gadget: 'c4' }), m = s.me; for (const d of [6, 7]) s.handle('a', { t: 'place', k: 'c4', a: [m.x + d, 0, m.z], n: [0, 1, 0], w: 0 }); assert.equal(s.charges.length, 2);
+  let z = s.spawnZombie(0, m.x + 6, m.z, false); s.step(); assert.ok(!z.dead); s.handle('a', { t: 'det' }); for (let i = 0; i < 10; i++) s.step(); assert.ok(z.dead); assert.equal(s.charges.length, 0); assert.equal(booms(s, 'c4'), 2);
+  s.handle('a', { t: 'place', k: 'c4', a: [m.x + 90, 0, m.z], n: [0, 1, 0], w: 0 }); s.handle('a', { t: 'place', k: 'c4', a: ['x', 0, 0], n: [0, 1, 0], w: 0 }); assert.equal(s.charges.length, 0, 'too far, or nonsense');
+  s = field({ gadget: 'claymore' }); m = s.me; s.handle('a', { t: 'place', k: 'claymore', a: [m.x, 0, m.z], n: [0, 1, 0], w: 0 }); s.time += 2; // faces north, -z
+  z = s.spawnZombie(2, m.x, m.z + 3, false); s.stepGear(); assert.equal(s.charges.length, 1, 'nothing behind it sets it off'); z.z = m.z - 3; s.stepGear(); assert.equal(s.charges.length, 0); assert.ok(z.hp < z.maxhp);
+  s.handle('a', { t: 'place', k: 'claymore', a: [m.x, 0, m.z], n: [0, 1, 0], w: 0 }); s.addPlayer('b', 'B'); assert.ok(s.ev.some(([to, e]) => to === 'b' && e.t === 'place'), 'a late friend sees it'); s.removePlayer('a'); assert.equal(s.charges.length, 0);
+});
+
+test('stun freezes a crowd and thermite keeps burning', () => {
+  const s = field({ nade: 'stun' }), x = s.me.x + 30, z = s.spawnZombie(1, x, s.me.z, false), b = s.spawnZombie(2, x + 2, s.me.z, false); s.handle('a', { t: 'boom', k: 'stun', a: [[x, 0, s.me.z]] }); assert.equal(z.state, ZSTATE.STUN);
+  const at = [z.x, z.z]; for (let i = 0; i < 20 * 2.6; i++) s.stepZombie(z, 0.05), s.stepZombie(b, 0.05); assert.deepEqual([z.x, z.z], at); assert.notEqual(b.state, ZSTATE.STUN, 'brutes shake it off sooner'); for (let i = 0; i < 60; i++) s.stepZombie(z, 0.05); assert.notEqual(z.state, ZSTATE.STUN); assert.equal(decodeSnapshot(s.snapshot()).zombies.length, 2);
+  const f = field({ nade: 'fire' }), w = f.spawnZombie(2, f.me.x + 30, f.me.z, false); f.handle('a', { t: 'boom', k: 'thermite', a: [[w.x, 0, w.z]] }); const hp = w.hp; w.state = ZSTATE.STUN; w.st = 9; for (let i = 0; i < 40; i++) f.step(); assert.ok(w.hp < hp - 30, 'still burning two seconds later'); f.time += 9; f.stepGear(); assert.equal(f.fires.length, 0);
 });
 
 test('attachments and perks change the numbers', () => {

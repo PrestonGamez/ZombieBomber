@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { U, HUMAN, INFECTED } from './gfx.js';
 import { particleAtlas } from './textures.js';
 import { groundH } from '../shared/layout.js';
-import { POINT_RADIUS } from '../shared/config.js';
+import { POINT_RADIUS, BLASTS } from '../shared/config.js';
 
 const R = Math.random, rr = (a, b) => a + R() * (b - a);
 const SMOKE = 0, GLOW = 1, DOT = 2, SPLAT = 3;
@@ -64,23 +64,37 @@ export class FX {
   muzzle(x, y, z, big = 1, quiet = false) { if (quiet) return; this.p({ x, y, z, life: 0.06, size: 0.55 * big, type: GLOW, r: 7, g: 4, b: 1.6, add: 1 }); this.light(x, y, z, 0xffb070, 22 * big, 24, 15); }
 
   explosion(x, y, z, r, kind, cam) {
+    if (kind === 'stun') return this.stun(x, y, z, r); if (kind === 'thermite') this.blaze(x, y, z, r);
     const k = r / 7, fast = kind === 'gau' || kind === 'g25', gy = groundH(x, z), green = kind === 'bomber';
     const d = cam ? Math.hypot(cam.x - x, cam.y - y, cam.z - z) : 50; this.shake = Math.min(1.4, this.shake + Math.max(0, (green ? 0.5 : 1) * k * 1.1 * (1 - d / (r * 7))));
     if (fast) { this.p({ x, y: y + 0.4, z, life: 0.12, size: r * 0.9, type: GLOW, r: 9, g: 5, b: 1.8, add: 1 }); for (let i = 0; i < 3; i++) this.p({ x: x + rr(-0.5, 0.5), y: y + 0.4, z: z + rr(-0.5, 0.5), vx: rr(-1.5, 1.5), vy: rr(2, 7), vz: rr(-1.5, 1.5), life: rr(0.5, 1.1), size: 0.8, grow: 2, type: SMOKE, r: 0.13, g: 0.14, b: 0.17, a: 0.7, drag: 2.2 }); for (let i = 0; i < 3; i++) this.p({ x, y: y + 0.3, z, vx: rr(-7, 7), vy: rr(3, 10), vz: rr(-7, 7), life: rr(0.2, 0.6), size: 0.09, type: DOT, r: 10, g: 5, b: 1.4, add: 1, grav: 14 }); if (R() < 0.5) this.decal(x, gy, z, 0, 1, 0, r * 0.9, 0.01, 0.01, 0.012); this.light(x, y + 1.5, z, 0xffa050, 60, 14, 22); return; }
     const col = green ? [1.4, 9, 0.8] : [11, 5, 1.4], n = this.gfx.qName === 'low' ? 0.5 : 1;
-    this.p({ x, y: y + 0.6 * k, z, life: 0.16, size: Math.min(r * 2, 17 + r * 0.3), type: GLOW, r: col[0] * 1.6, g: col[1] * 1.7, b: col[2] * 2, add: 1 });
-    for (let i = 0; i < 16 * n; i++) { const a = R() * 6.28, e = R() * 1.4, v = rr(2, 9) * Math.sqrt(k); this.p({ x: x + rr(-1, 1) * k, y: y + rr(0.2, 1.6) * k, z: z + rr(-1, 1) * k, vx: Math.cos(a) * Math.cos(e) * v, vy: Math.sin(e) * v, vz: Math.sin(a) * Math.cos(e) * v, life: rr(0.3, 0.75), size: rr(1.2, 2.8) * k, grow: 2.4 * k, type: i % 2 ? GLOW : SMOKE, r: col[0] * rr(0.3, 0.8), g: col[1] * rr(0.25, 0.75), b: col[2] * 0.6, add: 0.85, drag: 3.2 }); }
+    this.p({ x, y: y + 0.6 * k, z, life: 0.16, size: Math.min(r * 2, 17 + r * 0.3, 2.5 + d * 0.7), type: GLOW, r: col[0] * 1.6, g: col[1] * 1.7, b: col[2] * 2, add: 1 });
+    for (let i = 0; i < 16 * n; i++) { const a = R() * 6.28, e = R() * 1.4, v = rr(2, 9) * Math.sqrt(k); this.p({ x: x + rr(-1, 1) * k, y: y + rr(0.2, 1.6) * k, z: z + rr(-1, 1) * k, vx: Math.cos(a) * Math.cos(e) * v, vy: Math.sin(e) * v, vz: Math.sin(a) * Math.cos(e) * v, life: rr(0.3, 0.75), size: (i % 2 ? rr(1.2, 2.8) : rr(0.8, 1.7)) * k, grow: (i % 2 ? 2.4 : 1.5) * k, type: i % 2 ? GLOW : SMOKE, r: col[0] * rr(0.3, 0.8), g: col[1] * rr(0.25, 0.75), b: col[2] * 0.6, add: 0.85, drag: 3.2 }); }
     for (let i = 0; i < 14 * n; i++) { const a = R() * 6.28, v = rr(1.5, 6) * Math.sqrt(k); this.p({ x: x + rr(-1.5, 1.5) * k, y: y + rr(0.3, 2.4) * k, z: z + rr(-1.5, 1.5) * k, vx: Math.cos(a) * v, vy: rr(1, 5) * Math.sqrt(k), vz: Math.sin(a) * v, life: rr(1.4, 3.4), size: rr(1.4, 3) * k, grow: 1.5 * k, type: SMOKE, r: green ? 0.06 : 0.055, g: green ? 0.2 : 0.06, b: 0.07, a: 0.8, drag: 1.7 }); }
     for (let i = 0; i < 20 * n; i++) { const a = R() * 6.28, v = rr(5, 17) * Math.sqrt(k); this.p({ x, y: y + 0.5, z, vx: Math.cos(a) * v, vy: rr(3, 14) * Math.sqrt(k), vz: Math.sin(a) * v, life: rr(0.5, 1.4), size: rr(0.07, 0.17), type: DOT, r: col[0], g: col[1], b: col[2], add: 1, grav: 15 }); }
-    if (r > 11) { // the big ones: a rolling fireball, a ring of dust, chunks of road and fires left burning
-      for (let i = 0; i < 26 * n; i++) { const a = R() * 6.28, q = rr(0, 4), h = rr(0.3, 1); this.p({ x: x + Math.cos(a) * q, y: y + rr(0.5, 3), z: z + Math.sin(a) * q, vx: Math.cos(a) * rr(1, 5), vy: rr(6, 17), vz: Math.sin(a) * rr(1, 5), life: rr(0.5, 1.25), size: rr(2, 4), grow: 2.4, type: SMOKE, r: 6 * h, g: 2.3 * h * h + 0.2, b: 0.35 * h * h, add: 0.75, drag: 1.5 }); }
-      for (let i = 0; i < 24 * n; i++) { const a = R() * 6.28, q = rr(0, 6); this.p({ x: x + Math.cos(a) * q, y: y + rr(0.5, 4), z: z + Math.sin(a) * q, vx: Math.cos(a) * rr(0.5, 3), vy: rr(2, 7.5), vz: Math.sin(a) * rr(0.5, 3), life: rr(2.6, 5.2), size: rr(2.4, 4.4), grow: 1.5, type: SMOKE, r: 0.075, g: 0.07, b: 0.075, a: 0.75, drag: 0.9 }); }
-      for (let i = 0; i < 34 * n; i++) { const a = i / (34 * n) * 6.28, v = rr(17, 27); this.p({ x, y: gy + 0.6, z, vx: Math.cos(a) * v, vy: rr(0.2, 1.4), vz: Math.sin(a) * v, life: rr(0.9, 1.9), size: rr(1.2, 2.2), grow: 2.4, type: SMOKE, r: 0.2, g: 0.2, b: 0.22, a: 0.5, drag: 2.1 }); }
-      for (let i = 0; i < 40 * n; i++) { const a = R() * 6.28, v = rr(5, 21); this.p({ x, y: y + 0.6, z, vx: Math.cos(a) * v, vy: rr(8, 24), vz: Math.sin(a) * v, life: rr(1.6, 3), size: rr(0.12, 0.38), type: DOT, r: 0.05, g: 0.052, b: 0.06, grav: 17 }); }
-      for (let i = 0; i < 9; i++) { const a = R() * 6.28, q = rr(1, r * 0.55), X = x + Math.cos(a) * q, Z = z + Math.sin(a) * q; if (!this.world.overlaps(X - 0.2, gy + 0.3, Z - 0.2, X + 0.2, gy + 0.6, Z + 0.2)) this.spots.push({ x: X, y: gy + 0.1, z: Z, s: rr(0.7, 1.7), t: rr(4, 9) }); }
+    if (r >= 8 && !green) { // rockets, C4 and bigger: a rolling fireball, a ring of dust, chunks of road and fires left burning
+      const h = Math.min(1, r / 15), c = n * h, big = r > 11;
+      for (let i = 0; i < 26 * c; i++) { const a = R() * 6.28, q = rr(0, 4) * h, w = rr(0.3, 1); this.p({ x: x + Math.cos(a) * q, y: y + rr(0.5, 3) * h, z: z + Math.sin(a) * q, vx: Math.cos(a) * rr(1, 5) * h, vy: rr(6, 17) * h, vz: Math.sin(a) * rr(1, 5) * h, life: rr(0.5, 1.25), size: rr(2, 4) * h, grow: 2.4 * h, type: SMOKE, r: 6 * w, g: 2.3 * w * w + 0.2, b: 0.35 * w * w, add: 0.75, drag: 1.5 }); }
+      for (let i = 0; i < 24 * c; i++) { const a = R() * 6.28, q = rr(0, 6) * h; this.p({ x: x + Math.cos(a) * q, y: y + rr(0.5, 4) * h, z: z + Math.sin(a) * q, vx: Math.cos(a) * rr(0.5, 3) * h, vy: rr(2, 7.5) * h, vz: Math.sin(a) * rr(0.5, 3) * h, life: rr(2.6, 5.2) * (big ? 1 : 0.7), size: rr(2.4, 4.4) * h, grow: 1.5 * h, type: SMOKE, r: 0.075, g: 0.07, b: 0.075, a: 0.75, drag: 0.9 }); }
+      for (let i = 0; i < 34 * c; i++) { const a = i / (34 * c) * 6.28, v = rr(17, 27) * h; this.p({ x, y: Math.max(gy, y - 1) + 0.6, z, vx: Math.cos(a) * v, vy: rr(0.2, 1.4), vz: Math.sin(a) * v, life: rr(0.9, 1.9), size: rr(1.2, 2.2) * h, grow: 2.4 * h, type: SMOKE, r: 0.2, g: 0.2, b: 0.22, a: 0.5, drag: 2.1 }); }
+      for (let i = 0; i < 40 * c; i++) { const a = R() * 6.28, v = rr(5, 21) * h; this.p({ x, y: y + 0.6, z, vx: Math.cos(a) * v, vy: rr(8, 24) * Math.sqrt(h), vz: Math.sin(a) * v, life: rr(1.6, 3), size: rr(0.12, 0.38) * Math.sqrt(h), type: DOT, r: 0.05, g: 0.052, b: 0.06, grav: 17 }); }
+      if (y < gy + 3) for (let i = 0; i < (big ? 9 : 3); i++) { const a = R() * 6.28, q = rr(1, r * 0.55), X = x + Math.cos(a) * q, Z = z + Math.sin(a) * q; if (!this.world.overlaps(X - 0.2, gy + 0.3, Z - 0.2, X + 0.2, gy + 0.6, Z + 0.2)) this.spots.push({ x: X, y: gy + 0.1, z: Z, s: rr(0.7, 1.7) * Math.sqrt(h), t: big ? rr(4, 9) : rr(2, 4) }); }
     }
     if (y < gy + 3) this.decal(x, gy, z, 0, 1, 0, r * 1.25, green ? 0.02 : 0.006, green ? 0.07 : 0.006, 0.008);
     this.light(x, y + 2.5 * k, z, green ? 0x60ff40 : 0xff9a48, 260 * k, r > 11 ? 1.5 : 5, 22 + r * 4); // a big one lights the street long enough to see the bodies land
+  }
+  // White snap and a ring of sparks, no fire.
+  stun(x, y, z, r) {
+    this.p({ x, y: y + 0.5, z, life: 0.2, size: r * 0.8, type: GLOW, r: 7, g: 8, b: 10, add: 1 }); this.light(x, y + 1.5, z, 0xdcecff, 240, 9, 40);
+    for (let i = 0; i < 36; i++) { const a = i / 36 * 6.283; this.p({ x: x + Math.cos(a) * 0.5, y: y + 0.4, z: z + Math.sin(a) * 0.5, vx: Math.cos(a) * r * 2.6, vy: rr(0, 1.5), vz: Math.sin(a) * r * 2.6, life: 0.45, size: 0.3, type: GLOW, r: 2.2, g: 3, b: 5, add: 1, drag: 2 }); }
+    for (let i = 0; i < 10; i++) { const a = R() * 6.28; this.p({ x, y: y + 0.4, z, vx: Math.cos(a) * rr(1, 4), vy: rr(0.5, 2), vz: Math.sin(a) * rr(1, 4), life: rr(1, 2.2), size: rr(0.8, 1.6), grow: 1.2, type: SMOKE, r: 0.3, g: 0.32, b: 0.36, a: 0.5, drag: 1.8 }); }
+  }
+  // Thermite: a patch of street that keeps burning.
+  blaze(x, y, z, r) {
+    const gy = groundH(x, z), t = BLASTS.thermite.fire; this.spots.push({ x, y: Math.max(gy, y - 0.6), z, s: 1.7, t, lamp: 0 });
+    for (let i = 0; i < (this.gfx.qName === 'low' ? 9 : 16); i++) { const a = i * 2.4, q = Math.sqrt(i + 0.6) / 4 * r, X = x + Math.cos(a) * q, Z = z + Math.sin(a) * q, Y = y < gy + 1.5 ? groundH(X, Z) : y - 0.3; if (!this.world.overlaps(X - 0.2, Y + 0.3, Z - 0.2, X + 0.2, Y + 0.6, Z + 0.2)) this.spots.push({ x: X, y: Y + 0.1, z: Z, s: rr(0.9, 1.6), t: t - rr(0, 1) }); }
+    for (let i = 0; i < 26; i++) { const a = R() * 6.28, v = rr(2, 9); this.p({ x, y: y + 0.4, z, vx: Math.cos(a) * v, vy: rr(4, 12), vz: Math.sin(a) * v, life: rr(0.5, 1.3), size: rr(0.06, 0.15), type: DOT, r: 14, g: 11, b: 6, add: 1, grav: 15 }); }
   }
   mutate(x, y, z) { for (let i = 0; i < 26; i++) { const a = R() * 6.28, v = rr(0.6, 3.4); this.p({ x: x + Math.cos(a) * 0.3, y: y + rr(0.1, 1.9), z: z + Math.sin(a) * 0.3, vx: Math.cos(a) * v, vy: rr(0.5, 4), vz: Math.sin(a) * v, life: rr(0.4, 1.1), size: rr(0.06, 0.4), type: i % 3 ? DOT : SMOKE, r: 0.6, g: 5, b: 0.4, add: 1, drag: 2 }); } this.light(x, y + 1.4, z, 0x50ff30, 70, 3, 18); }
   dirt(x, z) { for (let i = 0; i < 6; i++) this.p({ x: x + rr(-0.5, 0.5), y: 0.2, z: z + rr(-0.5, 0.5), vx: rr(-1.4, 1.4), vy: rr(1, 3.6), vz: rr(-1.4, 1.4), life: rr(0.4, 0.9), size: rr(0.1, 0.5), type: i % 2 ? DOT : SMOKE, r: 0.05, g: 0.05, b: 0.055, grav: 7 }); }
@@ -91,7 +105,7 @@ export class FX {
 
   update(dt, cam) {
     this.shake *= Math.exp(-dt * 5);
-    this.spots = this.spots.filter(f => { f.t -= dt; const near = (f.x - cam.x) ** 2 + (f.z - cam.z) ** 2 < 6400; if (near) for (let q = dt * (this.gfx.qName === 'low' ? 9 : 17); q > 0; q--) if (R() < q) this.burn(f.x, f.y, f.z, f.s * Math.min(1, f.t)); return f.t > 0; });
+    this.spots = this.spots.filter(f => { f.t -= dt; const near = (f.x - cam.x) ** 2 + (f.z - cam.z) ** 2 < 6400; if (near) for (let q = dt * (this.gfx.qName === 'low' ? 9 : 17); q > 0; q--) if (R() < q) this.burn(f.x, f.y, f.z, f.s * Math.min(1, f.t)); if (f.lamp != null && (f.lamp -= dt) <= 0) { f.lamp = 0.22; this.light(f.x, f.y + 1.6, f.z, 0xff8432, rr(55, 80) * Math.min(1, f.t), 2.5, 22); } return f.t > 0; });
     // Wrecks that burn: only the ones near the camera emit.
     this.fireT += dt; const step = this.gfx.qName === 'low' ? 0.12 : 0.06; let near = null, nd = 1e9;
     while (this.fireT > step) { this.fireT -= step; for (const f of this.fires) { const d = Math.hypot(f.x - cam.x, f.z - cam.z); if (d > 75 || cam.y > 60) continue;
