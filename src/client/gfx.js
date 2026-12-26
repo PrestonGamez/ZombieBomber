@@ -45,7 +45,7 @@ export const HELD = `uniform vec4 uReach; float held(vec2 p) { vec2 q = abs(p) /
   float R = mix(p.y > 0.0 ? uReach.z : uReach.x, p.x > 0.0 ? uReach.y : uReach.w, k); q *= q; q *= q; return (R - sqrt(sqrt(q.x + q.y))) * 43.0; }`;
 
 // Adds sun-tinted height fog to a standard material, plus infection growth when asked.
-// extra: { infect, uniforms, vPars, vMain, fPars, color, normal, rough, emissive }
+// extra: { infect, uniforms, vPars, vNormal, vPos, vMain, fPars, color, normal, rough, emissive }
 export function patch(mat, extra = {}) {
   mat.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, U, extra.uniforms || {});
@@ -56,6 +56,7 @@ export function patch(mat, extra = {}) {
           wPos = instanceMatrix * wPos;
         #endif
         vW = (modelMatrix * wPos).xyz;\n${extra.vMain || ''}`);
+    if (extra.vNormal) sh.vertexShader = sh.vertexShader.replace('#include <beginnormal_vertex>', extra.vNormal); if (extra.vPos) sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', extra.vPos);
     let f = sh.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vW; uniform float uTime, uAlt, uWin, uHeat; uniform vec3 uSun, uFogSun; uniform sampler2D uNoise;\n${HELD}\nfloat infect; vec3 pw;\n${extra.fPars || ''}`);
     f = f.replace('#include <color_fragment>', `#include <color_fragment>
@@ -80,7 +81,7 @@ export function patch(mat, extra = {}) {
       #endif`);
     sh.fragmentShader = f;
   };
-  mat.customProgramCacheKey = () => JSON.stringify([extra.infect, extra.vPars, extra.vMain, extra.fPars, extra.color, extra.normal, extra.rough, extra.emissive]);
+  mat.customProgramCacheKey = () => JSON.stringify([extra.infect, extra.vPars, extra.vNormal, extra.vPos, extra.vMain, extra.fPars, extra.color, extra.normal, extra.rough, extra.emissive]);
   return mat;
 }
 

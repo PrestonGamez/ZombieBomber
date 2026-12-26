@@ -17,7 +17,7 @@ export const ZTYPES = [
 ];
 // What a zombie can turn into when it mutates.
 export const MUTATIONS = [[1, 3, 4], [5, 4], [2], [6, 2], [2, 4], [5], [6]];
-export const ZSTATE = { MOVE: 0, ATTACK: 1, IDLE: 2, RISE: 3, SPIT: 4, LEAP: 5, SCREAM: 6 };
+export const ZSTATE = { MOVE: 0, ATTACK: 1, IDLE: 2, RISE: 3, SPIT: 4, LEAP: 5, SCREAM: 6, STUN: 7 };
 
 // kick = recoil per shot, spread in radians, ads = time to aim (s), fall = damage falloff start/end (m)
 export const WEAPONS = {
@@ -31,9 +31,26 @@ export const WEAPONS = {
   minigun: { name: 'M134 Minigun', kind: 'Rotary machine gun', dmg: 13, rpm: 2000, mag: 240, reload: 5.2, spread: 0.045, adsSpread: 0.024, kick: 0.005, auto: true, pellets: 1, head: 1.7, fov: 66, ads: 0.35, fall: [30, 85], pierce: 2, move: 0.8, spin: 0.45 },
   pistol: { name: 'Beretta M9', kind: 'Pistol', dmg: 38, rpm: 380, mag: 15, reload: 1.2, spread: 0.012, adsSpread: 0.004, kick: 0.017, auto: false, pellets: 1, head: 2.4, fov: 62, ads: 0.1, fall: [25, 70], pierce: 1, move: 1.08 },
   revolver: { name: 'Colt Python', kind: 'Revolver', dmg: 95, rpm: 150, mag: 6, reload: 2.2, spread: 0.016, adsSpread: 0.003, kick: 0.045, auto: false, pellets: 1, head: 2.6, fov: 60, ads: 0.13, fall: [35, 90], pierce: 2, move: 1.06 },
+  // Launchers shoot something you can see fly. shot: what it fires, blast: the entry in BLASTS, spare: rounds carried, refill: seconds for one to come back
+  rpg: { name: 'RPG-7', kind: 'Rocket launcher', dmg: 460, rpm: 60, mag: 1, reload: 2.3, spread: 0.012, adsSpread: 0.002, kick: 0.05, auto: false, pellets: 1, head: 1, fov: 52, ads: 0.24, fall: [200, 300], pierce: 1, move: 0.92, shot: 'rocket', blast: 'rocket', spare: 2, refill: 20 },
+  mgl: { name: 'M32 MGL', kind: 'Six shot grenade launcher', dmg: 190, rpm: 130, mag: 6, reload: 3.4, spread: 0.02, adsSpread: 0.006, kick: 0.03, auto: false, pellets: 1, head: 1, fov: 58, ads: 0.22, fall: [90, 150], pierce: 1, move: 0.94, shot: 'shell', blast: 'shell', spare: 6, refill: 7 },
 };
 export const WEAPON_IDS = Object.keys(WEAPONS);
 export const SIDEARMS = ['pistol', 'revolver'];
+export const LAUNCHERS = ['rpg', 'mgl'];
+
+// What you carry besides guns. max: how many, refill: seconds for one to come back, blast: the entry in BLASTS.
+export const GRENADES = {
+  frag: { name: 'M67 frag', kind: 'Fragmentation grenade', d: 'Wide blast, throws bodies', blast: 'grenade', max: 2, refill: 14, fuse: 1.7 },
+  fire: { name: 'AN-M14 thermite', kind: 'Incendiary grenade', d: 'Burns the street for 8 seconds', blast: 'thermite', max: 2, refill: 17, fuse: 1.3 },
+  stun: { name: 'M84 stun', kind: 'Flashbang', d: 'Freezes a crowd for 4 seconds', blast: 'stun', max: 3, refill: 12, fuse: 1.2 },
+};
+export const GADGETS = {
+  drone: { name: 'Mavic 3 drone', kind: 'Quadcopter you fly yourself', d: 'Drop four grenades, then ram it in', blast: 'dram', max: 1, refill: 40 },
+  c4: { name: 'M112 C4', kind: 'Remote explosive', d: 'Sticks anywhere, blows on your signal', blast: 'c4', max: 3, refill: 16 },
+  claymore: { name: 'M18A1 Claymore', kind: 'Directional mine', d: 'Goes off when a zombie walks up', blast: 'claymore', max: 3, refill: 16 },
+};
+export const GEAR_LABEL = { frag: 'Frag', fire: 'Burn', stun: 'Stun', drone: 'Drone', c4: 'C4', claymore: 'Mine' }; // short names for the phone buttons
 
 export const ATTACHMENTS = {
   optic: { iron: { name: 'Iron sights', d: 'Factory standard' }, dot: { name: 'Reflex sight', d: 'Clear view, faster aim', ads: 0.88 }, holo: { name: 'Holo sight', d: 'Tighter aimed spread', adsSpread: 0.7 }, scope: { name: '4x scope', d: 'Zoom, slower aim', fov: 26, ads: 1.2, adsSpread: 0.5, scope: true } },
@@ -49,7 +66,7 @@ export const PERKS = {
   jump: { name: 'Jump Jets', d: 'Jump again in mid-air' },
   medic: { name: 'Field Medic', d: 'Squadmates near you heal quickly' },
   supply: { name: 'Quartermaster', d: 'Earn 40% more supply for strikes' },
-  bombs: { name: 'Demolitions', d: 'Two extra grenades, bigger blast' },
+  bombs: { name: 'Demolitions', d: 'Two extra grenades, 25% wider blasts' },
   pierce: { name: 'Hollow Core', d: 'Rounds punch through two more zombies' },
 };
 export const PERK_SLOTS = 3;
@@ -75,14 +92,18 @@ export const POWERS = {
   cruise: { name: 'Cruise Missile', cost: 110, time: 12, ammo: { cruise: 1 }, d: 'Steer the missile into the horde' },
   a10: { name: 'A-10 Gun Run', cost: 240, time: 26, ammo: { gau: 420, agm: 6 }, d: 'Fly the Warthog: cannon and missiles' },
   gunship: { name: 'AC-130 Gunship', cost: 420, time: 32, ammo: { g25: 500, g40: 36, g105: 6 }, d: 'Man the guns from orbit' },
+  drone: { name: GADGETS.drone.name, cost: 0, time: 45, ammo: { dbomb: 4, dram: 1 }, gadget: true }, // flown like a strike, but it comes out of your pack
 };
+export const STRIKES = Object.keys(POWERS).filter(k => !POWERS[k].gadget);
 export const BLASTS = {
-  grenade: { r: 7, dmg: 210 }, grenadeXL: { r: 9, dmg: 260 },
+  // gear: true means it comes out of someone's pack, so the host counts it. fire and stun are seconds.
+  grenade: { r: 7, dmg: 210, gear: true }, thermite: { r: 5, dmg: 60, fire: 8, gear: true }, stun: { r: 10, dmg: 5, stun: 4, gear: true },
+  rocket: { r: 8.5, dmg: 460, gear: true }, shell: { r: 5.4, dmg: 190, gear: true }, c4: { r: 9.5, dmg: 520, gear: true }, claymore: { r: 7, dmg: 300, gear: true },
+  dbomb: { r: 6, dmg: 220 }, dram: { r: 8, dmg: 460 },
   gau: { r: 3.4, dmg: 110 }, agm: { r: 9.5, dmg: 520 }, cruise: { r: 16, dmg: 950 },
   g25: { r: 2.1, dmg: 60 }, g40: { r: 5.5, dmg: 240 }, g105: { r: 12, dmg: 800 },
   bomber: { r: 4.8, dmg: 130 },
 };
-export const GRENADE = { fuse: 1.7, recharge: 14, max: 2 };
 
 export const DIFFICULTY = {
   easy: { name: 'Recruit', hp: 0.8, count: 0.7, dmg: 0.65 },
@@ -145,8 +166,15 @@ export const angDiff = (a, b) => { let d = (b - a) % (Math.PI * 2); if (d > Math
 
 export const DEFAULT_LOADOUT = () => ({
   classes: CLASSES.map((c, i) => ({ gun: c.guns[0], optic: i === 2 ? 'scope' : i === 0 ? 'dot' : 'iron', muzzle: 'none', mag: 'std', grip: 'none' })),
-  side: 'pistol', perks: ['fleet', 'hands', 'supply'],
+  side: 'pistol', perks: ['fleet', 'hands', 'supply'], gear: { nade: 'frag', heavy: 'rpg', gadget: 'drone' },
 });
+// Turns whatever came in (an old save, another player's message) into a pack that exists.
+export const cleanGear = g => ({ nade: GRENADES[g?.nade] ? g.nade : 'frag', heavy: LAUNCHERS.includes(g?.heavy) ? g.heavy : 'rpg', gadget: GADGETS[g?.gadget] ? g.gadget : 'drone' });
+// How many of each thing a pack holds and how fast it refills, by blast name. Both the player and the host count with this.
+export function packOf(gear, perks = []) {
+  const n = GRENADES[gear.nade], h = WEAPONS[gear.heavy], g = GADGETS[gear.gadget];
+  return { [n.blast]: { max: n.max + (perks.includes('bombs') ? 2 : 0), refill: n.refill }, [h.blast]: { max: h.mag + h.spare, refill: h.refill }, [g.blast]: { max: g.max, refill: g.refill } };
+}
 // Weapon numbers after attachments and perks.
 export function resolveGun(id, att = {}, perks = []) {
   const w = { ...WEAPONS[id], id, range: 1 }, has = p => perks.includes(p);

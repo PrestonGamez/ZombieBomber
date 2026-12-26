@@ -23,7 +23,11 @@ and open http://localhost:8080.
 | W A S D, Space | Move, jump |
 | Shift or C | Crouch, slide at speed |
 | Left and right mouse | Fire, aim |
-| R, G, Q | Reload, grenade, swap gun |
+| R, Q or mouse wheel | Reload, swap gun |
+| G | Throw a grenade |
+| F | Take out the launcher, press again to put it away |
+| E | Fly the drone, or place C4 or a Claymore, whichever you packed |
+| X | Blow up your C4 |
 | M or Tab | Recon map, pick a blue dot to become that soldier |
 | 3, 4, 5 | Fly a cruise missile, A-10 or AC-130 (costs supply, earned by kills) |
 
@@ -34,12 +38,26 @@ On a phone or tablet, hold it sideways if you can:
 | Left thumb, anywhere on the left | Move |
 | Right thumb, anywhere else, even on a button | Look |
 | Aim | Tap to look through the sight, tap again to lower it |
-| Fire, Jump, Slide, Reload, Bomb | What they say |
-| The two gun buttons | Swap gun |
+| Fire, Jump, Slide, Reload | What they say |
+| Frag, Burn or Stun | Throw a grenade |
+| Drone, C4 or Mine | Use your gadget. Blow shows up once C4 is out |
+| The three gun buttons | Swap gun, the third is the launcher |
 | The radar | Recon map: tap a blue dot, then Drop in |
 | Strikes | Pick a cruise missile, A-10 or AC-130 |
 
 Settings has look speed, aim assist, button size, and a hold-to-aim option. On an iPhone, Share then Add to Home Screen plays it full screen.
+
+## Gear
+
+The Gear tab in the armory picks one grenade, one launcher and one gadget. They stay with you when you switch soldiers, and each one refills on its own.
+
+| Slot | Choices |
+| --- | --- |
+| Grenade | M67 frag, AN-M14 thermite that keeps burning, M84 stun that freezes a crowd |
+| Launcher | RPG-7, M32 six shot grenade launcher |
+| Gadget | A drone you fly, C4 you set off yourself, a Claymore that goes off when a zombie walks up |
+
+The drone looks with the mouse, flies with W A S D, climbs with Space and drops with Shift. Left click drops one of four grenades inside the orange ring, right click rams the drone into whatever you point at, and E brings it home. While you fly the drone or a strike, zombies ignore your soldier and nothing can hurt them.
 
 ## How a mission works
 
@@ -51,11 +69,15 @@ Most of the game is data in [`src/shared/config.js`](src/shared/config.js). Chan
 
 | To change | Edit |
 | --- | --- |
-| Guns, attachments, perks, soldiers, strikes, difficulty | `src/shared/config.js` |
-| Zombie types and what mutates into what | `ZTYPES` and `MUTATIONS` in `src/shared/config.js`, looks in `STRAIN` in `src/client/actors.js` |
+| Guns, launchers, grenades, gadgets, attachments, perks, soldiers, strikes, difficulty | `src/shared/config.js` |
+| Zombie types and what mutates into what | `ZTYPES` and `MUTATIONS` in `src/shared/config.js` |
+| What each zombie looks like, normal and mutated | `BODIES` in `src/client/zombies.js`, how they move in `src/client/actors.js` |
 | Districts, sides, how far the front lines move | `POINTS`, `SIDES` and `REACH` in `src/shared/config.js` |
 | Streets, buildings, what each district looks like | `src/shared/layout.js` |
 | Gun models | `MODELS` in `src/client/gunmodels.js`, attachments in `src/client/guns.js` |
+| Grenades, C4, Claymore and drone: models | `src/client/gearmodels.js` |
+| How they fly, stick and go off | `src/client/gear.js`, blast sizes in `BLASTS` in `src/shared/config.js` |
+| How the drone and the strikes fly | `src/client/powers.js` |
 | Colors, lighting, sky | `LOOKS` in `src/client/gfx.js` |
 | Textures and pixel size | `src/client/textures.js` |
 | Zombie and squad behavior, spawning, win and loss | `src/shared/sim.js` |
