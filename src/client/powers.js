@@ -24,7 +24,7 @@ function agm() { return flat([ccyl(0.15, 0.15, 2.3, 10, L, 0, 0, 0, X), ccyl(0.0
 
 const WATCH = { cruise: 5, drone: 3 }; // seconds to watch it land
 // SLOW: the slow motion after a cruise missile. It starts once the bodies are in the air. Fire keeps a bit more speed so it clears the view.
-const SLOW = { after: 0.45, last: 1, speed: 0.14, back: 0.6, fire: 0.3 };
+const SLOW = { after: 0.45, last: 1, speed: 0.14, back: 0.6, fire: 0.4 };
 const CUT = 0.45; // seconds of static when the drone hits
 const FRESH = 7; // seconds the drone's keys stay on screen
 const RANGE = 120, CEILING = 42; // how far the drone can go from you, and how high
@@ -113,11 +113,11 @@ export class Powers {
 
   // After the hit: a raised view over the blast, so you can watch everything land.
   watch(A, at) {
-    A.at = at.clone(); A.span = A.ending = WATCH[A.k]; A.kills = 0; A.aim = null; A.look = at.clone(); const near = A.k === 'drone' ? 0.62 : 1, W = this.g.world, hit = [...this.g.view.zombies.values()].filter(z => Math.hypot(z.x - at.x, z.z - at.z) < 16).slice(0, 20).map(z => { const dx = z.x - at.x, dz = z.z - at.z, l = Math.hypot(dx, dz) || 1, h = W.raycast(z.x, z.y + 4.5, z.z, dx / l, 0, dz / l, 7), f = h.any ? Math.max(0, h.t - 0.6) : 7; return [z.x + dx / l * f, z.y + 5, z.z + dz / l * f]; }), base = Math.atan2(-this.fwd.x, -this.fwd.z); // where each body will be at the top of its flight
+    A.at = at.clone(); A.span = A.ending = WATCH[A.k]; A.kills = 0; A.aim = null; A.look = at.clone(); const near = A.k === 'drone' ? 0.62 : 1, W = this.g.world, hit = [...this.g.view.zombies.values()].filter(z => Math.hypot(z.x - at.x, z.z - at.z) < 16).slice(0, 20).map(z => { const dx = z.x - at.x, dz = z.z - at.z, l = Math.hypot(dx, dz) || 1, h = W.raycast(z.x, z.y + 4.5, z.z, dx / l, 0, dz / l, 7), f = h.any ? Math.max(0, h.t - 0.6) : 7; return [z.x + dx / l * f, z.y + 5, z.z + dz / l * f, h.any ? dx / l : 0, h.any ? dz / l : 0]; }), base = Math.atan2(-this.fwd.x, -this.fwd.z); // where each body will be at the top of its flight, and which way it hits a wall if there is one
     let best = null, bs = -1e9; // looks back the way the missile came if it can
     for (const [d, h] of [[20, 13], [16, 11], [25, 17], [14, 15], [11, 18], [18, 30]].map(q => q.map(n => n * near))) for (const o of [0, 0.4, -0.4, 0.8, -0.8, 1.3, -1.3, 1.9, -1.9, 2.5, -2.5, 3.14]) {
       const a = base + o, x = at.x + Math.sin(a) * d, y = Math.max(0, at.y) + h, z0 = at.z + Math.cos(a) * d; if (W.overlaps(x - 1, y - 1, z0 - 1, x + 1, y + 1, z0 + 1)) continue;
-      let see = 0; for (const [i, j] of [[0, 0], [9, 0], [-9, 0], [0, 9], [0, -9], [6, 6], [-6, -6], [6, -6], [-6, 6]]) if (W.los(x, y, z0, at.x + i, at.y + 1.6, at.z + j)) see += i || j ? 0.7 : 4; for (const q of hit) if (W.los(x, y, z0, q[0], q[1], q[2])) see += 1.2 * Math.min(1.3, 18 / Math.hypot(x - q[0], y - q[1], z0 - q[2])); // sees the hit, the open ground around it and the bodies, the closer the better
+      let see = 0; for (const [i, j] of [[0, 0], [9, 0], [-9, 0], [0, 9], [0, -9], [6, 6], [-6, -6], [6, -6], [-6, 6]]) if (W.los(x, y, z0, at.x + i, at.y + 1.6, at.z + j)) see += i || j ? 0.7 : 4; const vx = at.x - x, vy = at.y + 2 - y, vz = at.z - z0, vl = Math.hypot(vx, vy, vz), vf = Math.hypot(vx, vz) || 1; for (const q of hit) { const qx = q[0] - x, qy = q[1] - y, qz = q[2] - z0, l = Math.hypot(qx, qy, qz); if ((qx * vx + qy * vy + qz * vz) / l / vl > 0.86 && W.los(x, y, z0, q[0], q[1], q[2])) { const fy = at.y + 5 * near - y, u = clamp((qx * vx + qy * fy + qz * vz) / l / l, 0, 1), clear = Math.hypot(qx * u - vx, qy * u - fy, qz * u - vz) > 5 * near; see += (1.2 * Math.min(1.2, 20 / l) + 0.5 * Math.max(0, (q[3] * vx + q[4] * vz) / vf)) * (clear ? 1 : 0.3); } } // sees the hit, the open ground around it and the bodies, close but still in frame, not behind the fire, and faces the wall they hit
       const s = see - Math.abs(o) * 0.5 - h / d * 1.6; if (s > bs) { bs = s; best = { a, d, h }; }
     }
     A.view = best || { a: base, d: 14 * near, h: 30 * near };
@@ -127,9 +127,10 @@ export class Powers {
     if (A.k === 'cruise') { const s = A.seen || 0, u = clamp((s - SLOW.after) / 0.1, 0, 1), w = clamp((s - SLOW.after - SLOW.last) / SLOW.back, 0, 1); this.slow = lerp(1, SLOW.speed, u * (1 - w * w * (3 - 2 * w))); }
     A.seen = (A.seen || 0) + dt; A.ending -= dt * this.slow; const t = A.seen, V = A.view, k = 0.5 + 0.5 * (1 - Math.pow(1 - Math.min(1, t / 1.1), 3)), a = V.a + t * 0.045, at = A.at, sh = this.g.fx.shake * 0.35, j = () => (Math.random() - 0.5) * sh; // pulls up and back, then drifts
     cam.up.set(0, 1, 0); cam.position.set(at.x + Math.sin(a) * V.d * k + j(), Math.max(0, at.y) + V.h * k + j(), at.z + Math.cos(a) * V.d * k + j()); 
-    let n = 0; const m = this.v.set(0, 0, 0); for (const b of this.g.rag.list) if (b.age < 6 && Math.hypot(b.p[6] - at.x, b.p[8] - at.z) < 26) { m.x += b.p[6]; m.y += b.p[7]; m.z += b.p[8]; n++; } // follows the bodies as they fly
+    let n = 0; const seen = [], m = this.v.set(0, 0, 0); for (const b of this.g.rag.list) if (b.age < 6 && Math.hypot(b.p[6] - at.x, b.p[8] - at.z) < 26) { m.x += b.p[6]; m.y += b.p[7]; m.z += b.p[8]; n++; seen.push(b); } // follows the bodies as they fly
     if (n) m.multiplyScalar(1 / n).lerp(at, 0.4); else m.copy(at); A.look.lerp(m, 1 - Math.exp(-dt * 3)); cam.lookAt(A.look.x, Math.max(at.y, A.look.y * 0.6) + 1.2, A.look.z);
-    this.g.fx.light(at.x, Math.max(0, at.y) + 7, at.z, 0xff9a50, (150 - (A.span - A.ending) * 18) * (A.k === 'drone' ? 0.55 : 1) * (0.9 + 0.1 * Math.sin(t * 23)), 1.5, 48); this.g.fov = lerp(this.g.fov, 58, 1 - Math.exp(-dt * 7));
+    this.g.fx.light(at.x, Math.max(0, at.y) + 7, at.z, 0xff9a50, (24 + 126 * Math.exp((A.ending - A.span) * 1.1)) * (A.k === 'drone' ? 0.55 : 1) * (0.9 + 0.1 * Math.sin(t * 23)), 1.5, 48); 
+    cam.updateMatrixWorld(); const wide = seen.map(b => { m.set(b.p[6], b.p[7], b.p[8]).applyMatrix4(cam.matrixWorldInverse); return Math.max(Math.abs(m.x) / cam.aspect, Math.abs(m.y)) / Math.max(1, -m.z); }).sort((a, b) => a - b), fit = wide.length > 3 ? clamp(Math.atan(wide[Math.floor(wide.length * 0.85)] * 1.15) * 360 / Math.PI, 30, 58) : 58; this.g.fov = lerp(this.g.fov, fit, 1 - Math.exp(-dt * (t < 0.4 ? 7 : 2.5))); // zooms until the bodies fill the picture
     if (A.ending <= 0 || (t > 1.2 && inp.firePressed)) this.end();
   }
 
