@@ -57,7 +57,7 @@ The Gear tab in the armory picks one grenade, one launcher and one gadget. They 
 | Launcher | RPG-7, M32 six shot grenade launcher |
 | Gadget | A drone you fly, C4 you set off yourself, a Claymore that goes off when a zombie walks up |
 
-The drone looks with the mouse, flies with W A S D, climbs with Space and drops with Shift. Left click drops one of four grenades inside the orange ring, right click rams the drone into whatever you point at, and E brings it home. While you fly the drone or a strike, zombies ignore your soldier and nothing can hurt them.
+You see through the camera on the drone's nose, as a pixelated video feed. Static builds up as you get far from your soldier, fly behind buildings or dive. It looks with the mouse, flies with W A S D, climbs with Space and drops with Shift. Left click drops one of four grenades inside the orange ring, right click rams the drone into whatever you point at, and E brings it home. While you fly the drone or a strike, zombies ignore your soldier and nothing can hurt them.
 
 ## How a mission works
 
@@ -77,7 +77,8 @@ Most of the game is data in [`src/shared/config.js`](src/shared/config.js). Chan
 | Gun models | `MODELS` in `src/client/gunmodels.js`, attachments in `src/client/guns.js` |
 | Grenades, C4, Claymore and drone: models | `src/client/gearmodels.js` |
 | How they fly, stick and go off | `src/client/gear.js`, blast sizes in `BLASTS` in `src/shared/config.js` |
-| How the drone and the strikes fly | `src/client/powers.js` |
+| How the drone and the strikes fly, slow motion | `src/client/powers.js`, slow motion is `SLOW` near the top |
+| The drone's video look and flight numbers | `FEED` in `src/client/feed.js` |
 | Colors, lighting, sky | `LOOKS` in `src/client/gfx.js` |
 | Textures and pixel size | `src/client/textures.js` |
 | Zombie and squad behavior, spawning, win and loss | `src/shared/sim.js` |

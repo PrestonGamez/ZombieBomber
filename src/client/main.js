@@ -189,7 +189,7 @@ class Game {
     if (this.state !== 'play') return; const k = this.load.gear.gadget, p = this.gear.gadget; if (k !== 'drone') { this.gear.plant(); return; }
     if (p.n <= 0) { this.hint(`${p.name}: battery ready in ${this.gear.wait(p)} s`); this.sound.play('click'); return; } this.send({ t: 'power', k });
   }
-  powerStart(k) { if (this.state === 'map') { this.recon.show(false); $('maphead').hidden = true; } this.state = 'power'; this.lock(); $('hud').hidden = true; $('air').hidden = false; $('touch').hidden = !this.touch; this.inp.fire = this.inp.alt = false; this.vm.root.visible = false; $('airname').textContent = POWERS[k].name; $('airhelp').textContent = { a10: 'Mouse steers, W and S set speed\nLeft click fires the cannon\nRight click launches a missile', cruise: 'Mouse steers\nLeft click detonates early', gunship: 'Mouse aims, W A S D moves the orbit\nRight click or 1 2 3 changes gun\nHold Shift to zoom', drone: 'Mouse looks, W A S D flies\nSpace climbs, Shift drops down\nLeft click drops a grenade\nRight click rams it into something\nE brings it home' }[k]; this.warp = 0.35; if (k === 'drone') this.gear.gadget.n = 0; this.powers.begin(k, this.mover.x, this.mover.z, this.mover.yaw); }
+  powerStart(k) { if (this.state === 'map') { this.recon.show(false); $('maphead').hidden = true; } this.state = 'power'; this.lock(); $('hud').hidden = true; $('air').hidden = false; $('touch').hidden = !this.touch; this.inp.fire = this.inp.alt = false; this.vm.root.visible = false; $('airname').textContent = POWERS[k].name; $('airhelp').textContent = { a10: 'Mouse steers, W and S set speed\nLeft click fires the cannon\nRight click launches a missile', cruise: 'Mouse steers\nLeft click detonates early', gunship: 'Mouse aims, W A S D moves the orbit\nRight click or 1 2 3 changes gun\nHold Shift to zoom', drone: '' /* in its video */ }[k]; this.warp = 0.35; if (k === 'drone') this.gear.gadget.n = 0; this.powers.begin(k, this.mover.x, this.mover.z, this.mover.yaw); }
   powerDone() { $('air').hidden = true; this.gfx.final.uniforms.thermal.value = U.uHeat.value = 0; if (this.state !== 'power') return; if (this.me >= 0) { this.state = 'play'; $('hud').hidden = false; this.warp = 0.3; this.sound.play('whoosh'); this.vm.eq = 1; } }
 
   // ---- shooting --------------------------------------------------------------------------------
@@ -320,7 +320,8 @@ class Game {
   overlay(dt) {
     const g = this.o2, d = this.od, W = innerWidth, H = innerHeight, cam = this.gfx.camera, P = this.pv ||= new THREE.Vector3(); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H); if (!['play', 'power', 'dead'].includes(this.state)) return; const V = this.view, scr = (x, y, z) => { P.set(x, y, z).project(cam); return [(P.x * 0.5 + 0.5) * W, (0.5 - P.y * 0.5) * H, P.z < 1]; };
     const air = this.state === 'power', A = this.powers.active;
-    if (air && A?.ending) { $('airstats').textContent = A.kills ? `${A.kills} down` : ''; $('airhelp').textContent = ''; } // watching it land
+    if (air && A?.k === 'drone' && !(A.ending && !(A.cut > 0))) { $('airstats').textContent = $('airname').textContent = ''; } // the drone's numbers are part of its video
+    else if (air && A?.ending) { $('airname').textContent = POWERS[A.k].name; $('airstats').textContent = A.kills ? `${A.kills} down` : ''; $('airhelp').textContent = ''; } // watching it land
     else if (air && A) { // targeting overlay
       g.lineWidth = 1.3; for (const z of V.zombies.values()) { const s = ZTYPES[z.type].scale, [x, y, ok] = scr(z.x, z.y + s, z.z); if (!ok || x < 0 || y < 0 || x > W || y > H) continue; const dist = Math.hypot(z.x - cam.position.x, z.y - cam.position.y, z.z - cam.position.z), r = clamp(1100 * s / dist / (this.fov / 60), 5, A.k === 'drone' ? 15 : 40); g.strokeStyle = z.type === 2 ? '#fff' : '#5dff3a'; g.globalAlpha = 0.8; g.beginPath(); for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.moveTo(x + a * r, y + b * r * 0.5); g.lineTo(x + a * r, y + b * r); g.lineTo(x + a * r * 0.5, y + b * r); } g.stroke(); if ((z.type === 2 || z.evo) && A.k !== 'drone') { g.font = '500 13px Rajdhani'; g.textAlign = 'left'; g.fillStyle = g.strokeStyle; g.fillText(ZTYPES[z.type].name, x + r + 4, y + 4); } } g.globalAlpha = 1;
       for (const s of V.soldiers) { if (s.hp <= 0) continue; const [x, y, ok] = scr(s.x, s.y + 1, s.z); if (!ok) continue; g.strokeStyle = '#4db4ff'; g.beginPath(); g.arc(x, y, 9, 0, 6.3); g.stroke(); g.fillStyle = '#4db4ff'; g.fillRect(x - 1.5, y - 1.5, 3, 3); }
@@ -347,7 +348,7 @@ class Game {
   // ---- frame -----------------------------------------------------------------------------------
   loop(now) { requestAnimationFrame(this.loop); const ms = now - this.last; this.last = now; this.gfx.adapt(ms); this.frame(Math.min(0.05, ms / 1000), now / 1000); }
   frame(dt, now, draw = true) {
-    this.time += dt; U.uTime.value = this.time; const cam = this.gfx.camera, V = this.view, F = this.gfx.final.uniforms; V.update(now, dt); U.uReach.value.fromArray(V.reach);
+    this.time += dt; U.uTime.value = this.time; const cam = this.gfx.camera, V = this.view, F = this.gfx.final.uniforms; V.update(now, dt, this.powers.slow); U.uReach.value.fromArray(V.reach);
     this.warp = Math.max(0, (this.warp || 0) - dt * 0.6); if (this.state !== 'fly') F.warp.value = this.warp; F.gray.value = lerp(F.gray.value, this.state === 'dead' ? 0.8 : 0, Math.min(1, dt * 4));
     const I = this.inp; let vm = false, focus = cam.position;
     if (this.state === 'menu' || this.state === 'armory' || this.state === 'over') { const t = this.time * 0.035 + 0.6, r = 105; cam.position.set(Math.sin(t) * r, 40 + Math.sin(t * 1.7) * 6, Math.cos(t) * r); cam.up.set(0, 1, 0); cam.lookAt(0, 8, 0); this.fov = 60; focus = new THREE.Vector3(0, 0, 0); this.vm.root.visible = false; if (this.state === 'armory') { cam.position.set(0, 160, 0); cam.lookAt(60, 215, -50); } }
@@ -380,7 +381,7 @@ class Game {
       if (!sol) { this.fx.blood(e.x, e.y + 1.2, e.z, k.dx || 0, k.dz || 0, headless ? 20 : 8, e.type === 3); if (e.y < 1) this.fx.decal(e.x + (k.dx || 0), groundH(e.x, e.z), e.z + (k.dz || 0), 0, 1, 0, 1 + Math.random(), 0.05, 0.003, 0.003); }
     }
     if (this.dying.length) { A.z.begin(); A.s.n = 0; this.dying = []; }
-    if (!this.paused || this.net?.guests?.size) this.rag.update(dt);
+    if (!this.paused || this.net?.guests?.size) this.rag.update(dt, this.powers.slow);
     // Nearest first (they get shadows and full detail), nothing behind the camera
     const cd = this.camD ||= new THREE.Vector3(); cam.getWorldDirection(cd); const Q = []; for (const e of V.zombies.values()) { const dx = e.x - cam.position.x, dz = e.z - cam.position.z; e.d = Math.hypot(dx, e.y - cam.position.y, dz); e.slot = -1; if (e.d < 9 || dx * cd.x + (e.y + 1 - cam.position.y) * cd.y + dz * cd.z > 0) Q.push(e); } Q.sort((a, b) => a.d - b.d); const nearD = { low: 20, medium: 34, high: 50 }[this.gfx.qName]; for (const r of this.rag.list) if (!r.asleep || r.age < 3) A.ragdoll(r, true);
     for (const e of Q) { e.far = e.d > nearD; e.slot = A.zombie(e, e.far); }
@@ -393,7 +394,7 @@ class Game {
     V.points.forEach((p, i) => this.fx.setPoint(i, p.prog || -100, !!V.role[i], p.humans && p.zombies));
     this.gear.update(dt); if (this.net && !(this.paused && !this.net.guests?.size)) this.gear.refill(dt);
     this.globs = this.globs.filter(q => { q.t += dt; const k = Math.min(1, q.t / q.d), x = lerp(q.a[0], q.b[0], k), z = lerp(q.a[2], q.b[2], k), y = lerp(q.a[1], q.b[1], k) + Math.sin(k * Math.PI) * 2.4; this.fx.p({ x, y, z, life: 0.24, size: 0.34, grow: -0.6, type: 2, r: 0.5, g: 4, b: 0.2, add: 0.6 }); if (k < 1) return true; this.fx.acid(...q.b); return false; });
-    this.powers.tick(dt); this.fx.update(dt, cam.position);
+    this.powers.tick(dt); this.fx.update(dt * this.powers.fireSlow, cam.position);
   }
 }
 document.fonts.load('400 20px Michroma').then(() => Promise.all([document.fonts.load('700 20px Rajdhani'), document.fonts.load('500 20px Rajdhani')])).catch(() => {}).then(() => { try { window.game = new Game(); } catch (e) { console.error(e); const l = $('load'); l.lastChild.textContent = /webgl/i.test(e.message) ? 'This browser has 3D graphics turned off. Turn on hardware acceleration, or try Chrome or Edge.' : 'Something broke while loading. Refresh to try again.'; } });

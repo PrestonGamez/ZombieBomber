@@ -11,7 +11,7 @@ const vx = new THREE.Vector3(), vy = new THREE.Vector3(), vz = new THREE.Vector3
 export class Ragdoll {
   // pts: Float32Array(39) world joints, vel: starting velocity, hit: { dx, dz, force, head }
   constructor(pts, vel, hit, scale, info) {
-    this.p = pts; this.q = new Float32Array(pts); this.s = scale; this.info = info; this.age = 0; this.calm = 0; this.asleep = false; this.boxes = [];
+    this.p = pts; this.q = new Float32Array(pts); this.s = scale; this.info = info; this.age = 0; this.h = 1; this.calm = 0; this.asleep = false; this.boxes = [];
     this.len = STICKS.map(([a, b]) => this.dist(a, b));
     this.min = MIN.map(([a, b, k]) => { const mid = k > 0.5 ? (a < 2 ? a + 5 : a + 7) : -1; return mid > 0 ? k * (this.dist(a, mid) + this.dist(mid, b)) : k * scale; });
     const dt = 1 / 60, f = hit.force, spin = (Math.random() - 0.5) * (hit.boom ? 5 : 2.2), up = 0.6 + Math.random() * 0.4; // blasts throw bodies up more than out, so you can watch them come down
@@ -25,14 +25,15 @@ export class Ragdoll {
   }
   dist(a, b) { const p = this.p; return Math.hypot(p[a * 3] - p[b * 3], p[a * 3 + 1] - p[b * 3 + 1], p[a * 3 + 2] - p[b * 3 + 2]); }
 
-  step(world, floorAt) {
-    this.age += 1 / 60;
+  // h: how much time passes, 1 is normal and less is slow motion
+  step(world, floorAt, h = 1) {
+    this.age += h / 60;
     if (this.asleep) return;
-    const p = this.p, q = this.q, r = 0.075 * this.s, g = G / 3600;
+    const p = this.p, q = this.q, r = 0.075 * this.s, g = G / 3600 * h * h, k = Math.pow(0.992, h) * h / this.h, slide = 1 - Math.pow(0.55, h); this.h = h;
     let move = 0;
     if ((this.tick = (this.tick || 0) + 1) % 6 === 1) { this.boxes.length = 0; world.query(p[6] - 2, p[7] - 2, p[8] - 2, p[6] + 2, p[7] + 2, p[8] + 2, b => this.boxes.push(b)); }
     for (let i = 0; i < N * 3; i += 3) {
-      const x = p[i], y = p[i + 1], z = p[i + 2], k = 0.992;
+      const x = p[i], y = p[i + 1], z = p[i + 2];
       const dx = (x - q[i]) * k, dy = (y - q[i + 1]) * k, dz = (z - q[i + 2]) * k;
       q[i] = x; q[i + 1] = y; q[i + 2] = z; p[i] = x + dx; p[i + 1] = y + dy - g; p[i + 2] = z + dz; move = Math.max(move, Math.abs(dx) + Math.abs(dy) + Math.abs(dz));
     }
@@ -42,7 +43,7 @@ export class Ragdoll {
       if (it % 2) continue;
       for (let i = 0; i < N * 3; i += 3) {
         const fl = floorAt(p[i], p[i + 2]) + r;
-        if (p[i + 1] < fl) { p[i + 1] = fl; const f = 0.45; q[i] += (p[i] - q[i]) * f; q[i + 2] += (p[i + 2] - q[i + 2]) * f; if (q[i + 1] < fl) q[i + 1] = fl; }
+        if (p[i + 1] < fl) { p[i + 1] = fl; q[i] += (p[i] - q[i]) * slide; q[i + 2] += (p[i + 2] - q[i + 2]) * slide; if (q[i + 1] < fl) q[i + 1] = fl; }
         for (const b of this.boxes) {
           const x0 = p[i] - b[0] + r, x1 = b[3] - p[i] + r, y0 = p[i + 1] - b[1] + r, y1 = b[4] - p[i + 1] + r, z0 = p[i + 2] - b[2] + r, z1 = b[5] - p[i + 2] + r;
           if (x0 <= 0 || x1 <= 0 || y0 <= 0 || y1 <= 0 || z0 <= 0 || z1 <= 0) continue;
@@ -51,7 +52,7 @@ export class Ragdoll {
         }
       }
     }
-    this.calm = move < 0.006 ? this.calm + 1 : 0;
+    this.calm = move < 0.006 * h ? this.calm + 1 : 0;
     if (this.calm > 25 || this.age > 7) this.asleep = true;
   }
   stick(a, b, len, minOnly) {
@@ -62,7 +63,7 @@ export class Ragdoll {
   }
   kick(x, y, z, r, f) { // an explosion nearby throws bodies again
     const p = this.p, d = Math.hypot(p[6] - x, p[7] - y, p[8] - z); if (d > r) return;
-    this.asleep = false; this.calm = 0; this.age = Math.min(this.age, 4); const k = f * (1 - d / r) / 60;
+    this.asleep = false; this.calm = 0; this.age = Math.min(this.age, 4); const k = f * (1 - d / r) / 60 * this.h;
     for (let i = 0; i < N * 3; i += 3) { const l = Math.hypot(p[i] - x, p[i + 2] - z) || 1; this.q[i] -= (p[i] - x) / l * k; this.q[i + 1] -= k * (0.7 + Math.random() * 0.4); this.q[i + 2] -= (p[i + 2] - z) / l * k; }
   }
   // Bone matrices for the instanced parts.
@@ -83,13 +84,13 @@ export class RagdollSystem {
     let live = this.list.filter(q => !q.leaving).length;
     for (const q of this.list) { if (live <= this.max) break; if (!q.leaving) { q.leaving = 0.001; live--; } }
   }
-  update(dt) {
+  update(dt, slow = 1) {
     this.acc = Math.min(this.acc + dt, 0.05); let n = 0;
     while (this.acc >= 1 / 60) {
       this.acc -= 1 / 60; n++;
-      for (const r of this.list) { const was = r.asleep; r.step(this.world, this.floorAt); if (r.asleep && !was) { r.k = this.key(r.p[6], r.p[8]); this.pile.set(r.k, (this.pile.get(r.k) || 0) + 1); } }
+      for (const r of this.list) { const was = r.asleep; r.step(this.world, this.floorAt, slow); if (r.asleep && !was) { r.k = this.key(r.p[6], r.p[8]); this.pile.set(r.k, (this.pile.get(r.k) || 0) + 1); } }
     }
-    for (const r of this.list) { if (r.age > 40 && !r.leaving) r.leaving = 0.001; if (r.leaving) r.leaving += dt; }
+    for (const r of this.list) { if (r.age > 40 && !r.leaving) r.leaving = 0.001; if (r.leaving) r.leaving += dt * slow; }
     this.list = this.list.filter(r => { if (r.leaving > 1.6) { if (r.k != null) this.pile.set(r.k, Math.max(0, (this.pile.get(r.k) || 0) - 1)); return false; } return true; });
     return n;
   }
