@@ -7,6 +7,7 @@ import { FLAG } from '../shared/protocol.js';
 import { Gfx, U } from './gfx.js';
 import { buildCity } from './city.js';
 import { Actors, PLAYER_COLORS } from './actors.js';
+import { BONE } from './horde.js';
 import { Ragdoll, RagdollSystem } from './ragdoll.js';
 import { buildGun, worldGuns, gunMaterial, ViewModel } from './guns.js';
 import { FX } from './fx.js';
@@ -179,10 +180,10 @@ class Game {
   hitZombies(o, d, max) {
     const out = [], M = this.tmpM ||= new THREE.Matrix4(), v = this.tmpV ||= new THREE.Vector3();
     for (const e of this.view.zombies.values()) {
-      if (e.slot < 0 || e.dead) continue; const im = e.far ? this.actors.zf.m : this.actors.z.m, s = ZTYPES[e.type].scale, cx = e.x - o.x, cy = e.y + 0.95 * s - o.y, cz = e.z - o.z, t = cx * d.x + cy * d.y + cz * d.z; if (t < -1 || t > max + 1) continue; const r = 1.35 * s; if (cx * cx + cy * cy + cz * cz - t * t > r * r) continue;
-      im.head.getMatrixAt(e.slot, M); v.set(0, 0.17, 0).applyMatrix4(M); const hx = v.x - o.x, hy = v.y - o.y, hz = v.z - o.z, ht = hx * d.x + hy * d.y + hz * d.z, hd = hx * hx + hy * hy + hz * hz - ht * ht, hr = 0.165 * s; if (ht > 0 && hd < hr * hr && ht < max) { out.push({ e, t: ht - Math.sqrt(hr * hr - hd), head: true }); continue; }
-      im.torso.getMatrixAt(e.slot, M); v.set(0, 0.45, 0).applyMatrix4(M); // capsule from feet to chest
-      const ax = e.x, ay = e.y + 0.1, az = e.z, bx = v.x - ax, by = v.y - ay, bz = v.z - az, wx = o.x - ax, wy = o.y - ay, wz = o.z - az, b = d.x * bx + d.y * by + d.z * bz, c = bx * bx + by * by + bz * bz, dd = d.x * wx + d.y * wy + d.z * wz, ee = bx * wx + by * wy + bz * wz, den = c - b * b, u = clamp(den > 1e-4 ? (ee - b * dd) / den : 0, 0, 1), tt = Math.max(0, b * u - dd), px = wx + d.x * tt - bx * u, py = wy + d.y * tt - by * u, pz = wz + d.z * tt - bz * u, br = 0.27 * s * this.actors.look(e).tw;
+      if (e.slot < 0 || e.dead) continue; const H = this.actors.z, s = ZTYPES[e.type].scale, cx = e.x - o.x, cy = e.y + 0.95 * s - o.y, cz = e.z - o.z, t = cx * d.x + cy * d.y + cz * d.z; if (t < -1 || t > max + 1) continue; const r = 1.35 * s; if (cx * cx + cy * cy + cz * cz - t * t > r * r) continue;
+      H.read(e.slot, BONE.head, M); v.set(0, 0.17, 0).applyMatrix4(M); const hx = v.x - o.x, hy = v.y - o.y, hz = v.z - o.z, ht = hx * d.x + hy * d.y + hz * d.z, hd = hx * hx + hy * hy + hz * hz - ht * ht, hr = 0.165 * s; if (ht > 0 && hd < hr * hr && ht < max) { out.push({ e, t: ht - Math.sqrt(hr * hr - hd), head: true }); continue; }
+      H.read(e.slot, BONE.chest, M); v.set(0, 0.3, 0).applyMatrix4(M); // capsule from feet to chest
+      const ax = e.x, ay = e.y + 0.1, az = e.z, bx = v.x - ax, by = v.y - ay, bz = v.z - az, wx = o.x - ax, wy = o.y - ay, wz = o.z - az, b = d.x * bx + d.y * by + d.z * bz, c = bx * bx + by * by + bz * bz, dd = d.x * wx + d.y * wy + d.z * wz, ee = bx * wx + by * wy + bz * wz, den = c - b * b, u = clamp(den > 1e-4 ? (ee - b * dd) / den : 0, 0, 1), tt = Math.max(0, b * u - dd), px = wx + d.x * tt - bx * u, py = wy + d.y * tt - by * u, pz = wz + d.z * tt - bz * u, br = 0.27 * s * (e.type === 2 ? 1.35 : 1);
       if (px * px + py * py + pz * pz < br * br && tt < max) out.push({ e, t: Math.max(0.05, tt - br * 0.7), head: false });
     }
     return out.sort((a, b2) => a.t - b2.t);
@@ -230,7 +231,7 @@ class Game {
       case 'possNo': this.want = null; $('mapmsg').textContent = 'That soldier just got taken. Pick another.'; break;
       case 'zd': {
         V.dead.add(e.id); const mine = e.p === my; if (Z) { V.zombies.delete(e.id); Z.dead = true; this.dying.push([Z, e]); }
-        if (mine) { this.killT = 0.3; S.play('kill', null, null, { head: e.h }); if (e.k > 1 || e.h) this.feed(`${e.h ? 'Headshot, ' : ''}${ZTYPES[e.k].name} down`); } else if (Z && Math.random() < 0.4) S.play('squish', e.x, e.z); break; }
+        if (mine) { this.killT = 0.3; if (this.powers.active?.ending) this.powers.active.kills++; S.play('kill', null, null, { head: e.h }); if (e.k > 1 || e.h) this.feed(`${e.h ? 'Headshot, ' : ''}${ZTYPES[e.k].name} down`); } else if (Z && Math.random() < 0.4) S.play('squish', e.x, e.z); break; }
       case 'sd': { const s = V.soldiers[e.id]; this.dying.push([{ ...s, soldier: true }, e]); if (e.p === my) this.died(e); else { S.play('hurt', e.x, e.z); if (e.p) this.feed(`${V.meta?.pl.find(p => p.id === e.p)?.n || 'Teammate'} is down`); } break; }
       case 'af': for (const [sid, zid, hit] of e.s) { const s = V.soldiers[sid], z = V.zombies.get(zid); if (!s || !z) continue; const g = CLASSES[s.cls].gun, a = this.muzzleOf(s), j = hit ? 0.15 : 1.1, b = [z.x + (Math.random() - 0.5) * j, z.y + 1.1 + (Math.random() - 0.5) * j, z.z + (Math.random() - 0.5) * j]; s.kick = 1; this.fx.tracer(a, b, [1.6, 3.6, 8], 0.014); const near = Math.hypot(s.x - S.pos.x, s.z - S.pos.z); if (near < 60) this.fx.muzzle(...a, g === 'sniper' ? 1.5 : 0.8); if (hit) { z.flash = 0.7; if (near < 60) this.fx.blood(...b, (b[0] - a[0]) * 0.03, (b[2] - a[2]) * 0.03, 3, z.type === 3 || z.type === 4); } if (near < 130) S.play('shot', s.x, s.z, { w: g }); } break;
       case 'shot': { if (e.p === my || e.s < 0) break; const s = V.soldiers[e.s], w = WEAPON_IDS[e.w & 63] || 'rifle', a = this.muzzleOf(s); s.kick = 1; this.fx.tracer(a, e.e, [2.4, 5.5, 12], 0.016); this.fx.muzzle(...a, 1, !!(e.w & 64)); S.play('shot', s.x, s.z, { w, quiet: !!(e.w & 64) }); break; }
@@ -278,7 +279,8 @@ class Game {
   overlay(dt) {
     const g = this.o2, d = this.od, W = innerWidth, H = innerHeight, cam = this.gfx.camera, P = this.pv ||= new THREE.Vector3(); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H); if (!['play', 'power', 'dead'].includes(this.state)) return; const V = this.view, scr = (x, y, z) => { P.set(x, y, z).project(cam); return [(P.x * 0.5 + 0.5) * W, (0.5 - P.y * 0.5) * H, P.z < 1]; };
     const air = this.state === 'power', A = this.powers.active;
-    if (air && A) { // targeting overlay
+    if (air && A?.ending) { $('airstats').textContent = A.kills ? `${A.kills} down` : ''; $('airhelp').textContent = ''; } // watching it land
+    else if (air && A) { // targeting overlay
       g.lineWidth = 1.3; for (const z of V.zombies.values()) { const s = ZTYPES[z.type].scale, [x, y, ok] = scr(z.x, z.y + s, z.z); if (!ok || x < 0 || y < 0 || x > W || y > H) continue; const dist = Math.hypot(z.x - cam.position.x, z.y - cam.position.y, z.z - cam.position.z), r = clamp(1100 * s / dist / (this.fov / 60), 5, 40); g.strokeStyle = z.type === 2 ? '#fff' : '#5dff3a'; g.globalAlpha = 0.8; g.beginPath(); for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.moveTo(x + a * r, y + b * r * 0.5); g.lineTo(x + a * r, y + b * r); g.lineTo(x + a * r * 0.5, y + b * r); } g.stroke(); if (z.type === 2 || z.evo) { g.font = '500 13px Rajdhani'; g.textAlign = 'left'; g.fillStyle = g.strokeStyle; g.fillText(ZTYPES[z.type].name, x + r + 4, y + 4); } } g.globalAlpha = 1;
       for (const s of V.soldiers) { if (s.hp <= 0) continue; const [x, y, ok] = scr(s.x, s.y + 1, s.z); if (!ok) continue; g.strokeStyle = '#4db4ff'; g.beginPath(); g.arc(x, y, 9, 0, 6.3); g.stroke(); g.fillStyle = '#4db4ff'; g.fillRect(x - 1.5, y - 1.5, 3, 3); }
       let cx = W / 2, cy = H / 2; if (A.k === 'a10' && A.aim) { const [x, y, ok] = scr(A.aim.x, A.aim.y, A.aim.z); if (ok) { cx = x; cy = y; } } g.strokeStyle = '#e8f6ff'; g.lineWidth = 1.6; g.shadowColor = '#1f8dff'; g.shadowBlur = 10; g.beginPath(); g.arc(cx, cy, 22, 0, 6.3); g.moveTo(cx - 40, cy); g.lineTo(cx - 14, cy); g.moveTo(cx + 14, cy); g.lineTo(cx + 40, cy); g.moveTo(cx, cy + 14); g.lineTo(cx, cy + 40); g.moveTo(cx, cy - 14); g.lineTo(cx, cy - 40); g.stroke(); g.fillStyle = '#fff'; g.fillRect(cx - 1, cy - 1, 2, 2);
@@ -332,20 +334,20 @@ class Game {
     for (const [e, k] of this.dying) { // pose once more, then hand the joints to physics
       const sol = e.soldier, slot = sol ? A.soldier({ ...e, gun: -1 }) : A.zombie(e); if (slot < 0) continue; if (!sol && k.k === 4) { this.fx.blood(e.x, e.y + 1, e.z, 0, 0, 26, true); continue; }
       const f = k.b ? 7.5 * k.b : sol ? 2 : 3.4 + Math.random() * 2.2, s = sol ? 1 : ZTYPES[e.type].scale * (e.evo ? 1.06 : 1); const headless = !sol && k.h && Math.random() < 0.6;
-      this.rag.add(new Ragdoll(A.capture(sol ? A.s : A.z, slot), [e.vx || 0, 0, e.vz || 0], { dx: k.dx || 0, dz: k.dz || 0, force: f / Math.sqrt(s), boom: !!k.b }, s, { kind: sol ? 's' : 'z', type: e.type, id: e.id, cls: e.cls, evo: e.evo, headless }));
+      this.rag.add(new Ragdoll(A.capture(slot, sol), [e.vx || 0, 0, e.vz || 0], { dx: k.dx || 0, dz: k.dz || 0, force: f / Math.sqrt(s), boom: !!k.b }, s, { kind: sol ? 's' : 'z', type: e.type, id: e.id, cls: e.cls, evo: e.evo, headless }));
       if (!sol) { this.fx.blood(e.x, e.y + 1.2, e.z, k.dx || 0, k.dz || 0, headless ? 20 : 8, e.type === 3); if (e.y < 1) this.fx.decal(e.x + (k.dx || 0), groundH(e.x, e.z), e.z + (k.dz || 0), 0, 1, 0, 1 + Math.random(), 0.05, 0.003, 0.003); }
     }
-    if (this.dying.length) { A.z.n = A.s.n = A.eyes.count = A.orbs.count = 0; this.dying = []; }
+    if (this.dying.length) { A.z.begin(); A.s.n = 0; this.dying = []; }
     if (!this.paused || this.net?.guests?.size) this.rag.update(dt);
     // Nearest first (they get shadows and full detail), nothing behind the camera
-    const cd = this.camD ||= new THREE.Vector3(); cam.getWorldDirection(cd); const Q = []; for (const e of V.zombies.values()) { const dx = e.x - cam.position.x, dz = e.z - cam.position.z; e.d = Math.hypot(dx, e.y - cam.position.y, dz); e.slot = -1; if (e.d < 9 || dx * cd.x + (e.y + 1 - cam.position.y) * cd.y + dz * cd.z > 0) Q.push(e); } Q.sort((a, b) => a.d - b.d); const nearD = { low: 20, medium: 34, high: 50 }[this.gfx.qName]; A.z.near = 0; for (const r of this.rag.list) if (!r.asleep || r.age < 3) { A.ragdoll(r); A.z.near = A.z.n; }
-    for (const e of Q) { e.far = e.d > nearD; e.slot = A.zombie(e, e.far); if (!e.far) A.z.near = A.z.n; }
+    const cd = this.camD ||= new THREE.Vector3(); cam.getWorldDirection(cd); const Q = []; for (const e of V.zombies.values()) { const dx = e.x - cam.position.x, dz = e.z - cam.position.z; e.d = Math.hypot(dx, e.y - cam.position.y, dz); e.slot = -1; if (e.d < 9 || dx * cd.x + (e.y + 1 - cam.position.y) * cd.y + dz * cd.z > 0) Q.push(e); } Q.sort((a, b) => a.d - b.d); const nearD = { low: 20, medium: 34, high: 50 }[this.gfx.qName]; for (const r of this.rag.list) if (!r.asleep || r.age < 3) A.ragdoll(r, true);
+    for (const e of Q) { e.far = e.d > nearD; e.slot = A.zombie(e, e.far); }
     for (const e of V.zombies.values()) {
       const d = Math.hypot(e.x - cam.position.x, e.z - cam.position.z); if (e.fresh) { e.fresh = false; if (e.state === 3) this.fx.dirt(e.x, e.z); }
       if (d < 26 && Math.random() < dt * 0.11) this.sound.play('growl', e.x, e.z, { big: e.type === 2 }); if (e.burn && d < 70 && Math.random() < dt * 22) this.fx.burn(e.x, e.y + 0.5 + Math.random(), e.z, 1.2); if (e.state === 3 && Math.random() < dt * 12) this.fx.dirt(e.x, e.z);
     }
     for (const s of V.soldiers) { if (s.hp <= 0 || !s.h.length || (s.id === this.me && ['play', 'power', 'map'].includes(this.state))) continue; if (s.id === this.me && this.fly && this.fly.i === this.fly.K.length - 1) continue; A.soldier({ ...s, gun: s.ctrl >= 0 ? s.weapon : WEAPON_IDS.indexOf(CLASSES[s.cls].gun), tint: s.ctrl >= 0 ? new THREE.Color(PLAYER_COLORS[s.ctrl % 6]) : null }); }
-    for (const r of this.rag.list) if (r.asleep && r.age >= 3) A.ragdoll(r); A.end();
+    for (const r of this.rag.list) if (r.asleep && r.age >= 3) A.ragdoll(r, false); A.end();
     V.points.forEach((p, i) => this.fx.setPoint(i, p.prog || -100, !!V.role[i], p.humans && p.zombies));
     this.nades = this.nades.filter(n => { n.t -= dt; const st = Math.ceil(dt / 0.02); for (let i = 0; i < st; i++) { const h = dt / st; n.v[1] -= 19 * h; for (const a of [0, 1, 2]) { const q = n.p[a] + n.v[a] * h, t = n.p.slice(); t[a] = q; if (t[1] < groundH(t[0], t[2]) + 0.1 || this.world.overlaps(t[0] - 0.08, t[1] - 0.08, t[2] - 0.08, t[0] + 0.08, t[1] + 0.08, t[2] + 0.08)) { n.v[a] *= -0.38; if (a === 1) { n.v[0] *= 0.72; n.v[2] *= 0.72; } } else n.p[a] = q; } } if (Math.random() < 0.8) this.fx.p({ x: n.p[0], y: n.p[1], z: n.p[2], life: 0.16, size: 0.2, type: 1, r: 1, g: 4, b: 9, add: 1 }); this.fx.p({ x: n.p[0], y: n.p[1], z: n.p[2], life: 0.03, size: 0.14, type: 2, r: 0.1, g: 0.14, b: 0.18 }); if (n.t > 0) return true; if (n.own) this.send({ t: 'boom', k: this.load.perks.includes('bombs') ? 'grenadeXL' : 'grenade', a: [n.p.map(q => +q.toFixed(2))] }); return false; });
     this.globs = this.globs.filter(q => { q.t += dt; const k = Math.min(1, q.t / q.d), x = lerp(q.a[0], q.b[0], k), z = lerp(q.a[2], q.b[2], k), y = lerp(q.a[1], q.b[1], k) + Math.sin(k * Math.PI) * 2.4; this.fx.p({ x, y, z, life: 0.24, size: 0.34, grow: -0.6, type: 2, r: 0.5, g: 4, b: 0.2, add: 0.6 }); if (k < 1) return true; this.fx.acid(...q.b); return false; });

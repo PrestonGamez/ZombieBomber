@@ -14,12 +14,12 @@ export class Ragdoll {
     this.p = pts; this.q = new Float32Array(pts); this.s = scale; this.info = info; this.age = 0; this.calm = 0; this.asleep = false; this.boxes = [];
     this.len = STICKS.map(([a, b]) => this.dist(a, b));
     this.min = MIN.map(([a, b, k]) => { const mid = k > 0.5 ? (a < 2 ? a + 5 : a + 7) : -1; return mid > 0 ? k * (this.dist(a, mid) + this.dist(mid, b)) : k * scale; });
-    const dt = 1 / 60, f = hit.force, spin = (Math.random() - 0.5) * 2.2;
+    const dt = 1 / 60, f = hit.force, spin = (Math.random() - 0.5) * (hit.boom ? 5 : 2.2), up = 0.6 + Math.random() * 0.4; // blasts throw bodies up more than out, so you can watch them come down
     for (let i = 0; i < N; i++) {
       // Upper body takes most of a bullet; blasts lift everything.
-      const hi = i === 4 ? 1.5 : i < 2 || (i > 4 && i < 9) ? 1.1 : i < 4 ? 0.6 : 0.2, k = hit.boom ? 0.8 + Math.random() * 0.5 : hi;
+      const hi = i === 4 ? 1.5 : i < 2 || (i > 4 && i < 9) ? 1.1 : i < 4 ? 0.6 : 0.2, k = hit.boom ? 0.45 + Math.random() * 0.3 : hi;
       this.q[i * 3] -= (vel[0] + hit.dx * f * k + (pts[i * 3 + 2] - pts[2]) * spin) * dt;
-      this.q[i * 3 + 1] -= (hit.boom ? f * (0.55 + Math.random() * 0.35) : hi * 0.6 * Math.random()) * dt;
+      this.q[i * 3 + 1] -= (hit.boom ? f * (up + Math.random() * 0.12) : hi * 0.6 * Math.random()) * dt;
       this.q[i * 3 + 2] -= (vel[2] + hit.dz * f * k - (pts[i * 3] - pts[0]) * spin) * dt;
     }
   }
