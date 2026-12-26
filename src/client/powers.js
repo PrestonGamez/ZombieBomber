@@ -38,7 +38,7 @@ export class Powers {
     this.active = { k, t: P.time, ammo: { ...P.ammo }, cool: {}, queue: [], sendT: 0, airT: 0, gun: 0, trauma: 0, speed: k === 'a10' ? 58 : 46, ending: 0 };
     if (k === 'a10') { const [x, z] = back(160); this.pos.set(x, 78, z); this.yaw = yaw; this.pitch = -0.12; this.roll = 0; }
     else if (k === 'cruise') { const [x, z] = back(115); this.pos.set(x, 105, z); this.yaw = yaw; this.pitch = -0.42; this.roll = 0; }
-    else { this.orbit = 0.6; const [x, z] = back(-35); this.focus = { x: clamp(x, -140, 140), z: clamp(z, -130, 130) }; this.yaw = 0; this.pitch = -0.9; this.aimYaw = 0; this.aimPitch = 0; }
+    else { this.orbit = Math.atan2(Math.cos(yaw), Math.sin(yaw)); const [x, z] = back(-35); this.focus = { x: clamp(x, -140, 140), z: clamp(z, -130, 130) }; this.yaw = 0; this.pitch = -0.9; this.aimYaw = 0; this.aimPitch = 0; }
     this.g.sound.play('flyby');
   }
   end(tell = true) { if (!this.active) return; this.flush(); if (tell) this.g.send({ t: 'powerEnd' }); this.active = null; this.drop('me'); this.g.powerDone(); }
@@ -106,9 +106,10 @@ export class Powers {
   }
 
   flyGunship(dt, inp, A, cam, S) {
-    this.orbit += dt * 0.085; const f = this.focus; f.x = clamp(f.x + inp.r * dt * 26, 8 - BOUND_X, BOUND_X - 8); f.z = clamp(f.z - inp.f * dt * 26, 8 - BOUND_Z, BOUND_Z - 8);
+    this.orbit += dt * 0.085; const f = this.focus, sn = Math.cos(this.orbit), cs = Math.sin(this.orbit); // W moves the orbit away from you, whichever way you are looking
+    f.x = clamp(f.x + (inp.r * cs - inp.f * sn) * dt * 26, 8 - BOUND_X, BOUND_X - 8); f.z = clamp(f.z - (inp.r * sn + inp.f * cs) * dt * 26, 8 - BOUND_Z, BOUND_Z - 8);
     this.pos.set(f.x + Math.cos(this.orbit) * 105, 112, f.z + Math.sin(this.orbit) * 105);
-    this.aimYaw -= inp.dx * 0.0011; this.aimPitch = clamp(this.aimPitch - inp.dy * 0.0011, -0.6, 0.55); this.aimYaw = clamp(this.aimYaw, -0.75, 0.75);
+    this.aimYaw -= inp.dx * 0.0011; this.aimPitch = clamp(this.aimPitch - inp.dy * 0.0011, -0.6, 0.55); this.aimYaw = clamp(this.aimYaw, -1.1, 1.1);
     const base = Math.atan2(this.pos.x - f.x, this.pos.z - f.z), bp = -Math.atan2(112, 105);
     this.yaw = base + Math.PI / 2; this.pitch = 0; this.roll = 0.3;
     const jit = A.trauma * 0.02; cam.rotation.set(bp + this.aimPitch + (Math.random() - 0.5) * jit, base + this.aimYaw + (Math.random() - 0.5) * jit, 0, 'YXZ'); cam.position.copy(this.pos); this.fwd.set(0, 0, -1).applyQuaternion(cam.quaternion);

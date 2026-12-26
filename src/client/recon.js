@@ -18,7 +18,7 @@ export class Recon {
   show(v) { this.open = v; this.c.style.display = v ? 'block' : 'none'; if (v) { this.intro = 0; this.resize(); } }
   resize() {
     const d = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight; this.c.width = W * d; this.c.height = H * d; this.d = d; this.W = W; this.H = H;
-    this.port = H > W * 1.05; const top = this.port ? 128 : 112, bot = this.port ? 178 : 34; // the strain key sits beside the map, or under it on a phone held upright
+    this.port = H > W * 1.05; const low = H < 520, top = this.port ? 128 : low ? 74 : 112, bot = this.port ? 178 : low ? 22 : 34; // the strain key sits beside the map, or under it on a phone held upright
     const w = W - (this.port ? 24 : 420), h = H - top - bot; this.k = Math.min(w / (BX * 2), h / (BZ * 2)); this.ox = W / 2; this.oy = top + h / 2;
     this.base = this.paint(W * d, H * d, false, this.k * d);
   }
@@ -90,10 +90,10 @@ export class Recon {
     const hot = view.meta?.focus || []; g.font = '11px Michroma'; g.textAlign = 'center'; SIDES.forEach((S, i) => { const [x, y] = this.px(S.x * BX, S.z * BZ), on = hot.includes(i), safe = !view.fronts[i]; g.save(); g.translate(x + S.x * 16, y + S.z * 13 + (S.z ? 4 : 0)); if (S.x) g.rotate(S.x * Math.PI / 2); g.fillStyle = on ? GR : safe ? BL : 'rgba(190,215,235,.7)'; g.globalAlpha = on ? 0.65 + 0.35 * Math.sin(t * 6) : 1; g.fillText(S.name.toUpperCase() + (on ? ', HORDE' : safe ? ', SAFE' : ''), 0, 0); g.restore(); });
     // Objectives
     view.points.forEach((p, i) => {
-      const P = POINTS[i], act = !!view.role[i], [x, y] = this.px(this.L.points[i].x, this.L.points[i].z), hum = p.prog > 0, col = hum ? BL : GR, r = 11 * this.k, sm = this.port || W < 900; if (act) this.burst(g, x, y, 34, col, t + i);
+      const P = POINTS[i], act = !!view.role[i], [x, y] = this.px(this.L.points[i].x, this.L.points[i].z), hum = p.prog > 0, col = hum ? BL : GR, r = 11 * this.k, sm = this.k < 1.6, tiny = this.k < 1.2; if (act) this.burst(g, x, y, 34, col, t + i);
       g.strokeStyle = col; g.lineWidth = act ? 2.4 : 1.2; g.globalAlpha = act ? 1 : 0.4; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.globalAlpha *= 0.3; g.stroke(); g.globalAlpha = act ? 1 : 0.4; g.beginPath(); g.arc(x, y, r, -1.57, -1.57 + Math.abs(p.prog) / 100 * 6.283); g.stroke();
       if (p.humans && p.zombies && act) { g.globalAlpha = 0.4 + 0.4 * Math.sin(t * 9); g.beginPath(); g.arc(x, y, r + 5, 0, 6.3); g.stroke(); }
-      g.globalAlpha = act ? 1 : 0.5; g.font = `${act ? sm ? 8 : 10.5 : sm ? 7 : 9}px Michroma`; g.textAlign = 'center'; g.fillStyle = hum ? '#9fd4ff' : '#a6ff8c'; g.shadowColor = '#000'; g.shadowBlur = 5; { const hw = g.measureText(P.name).width * 0.62 + 4; g.fillText(P.name.toUpperCase(), clamp(x, lx + hw, lx + lw - hw), y - r - 6); } if (act) { g.font = `700 ${sm ? 11 : 13}px Rajdhani`; g.fillStyle = '#e6f2ff'; g.fillText(view.role[i] === 'def' ? (hum ? 'Defend' : 'Retake') : 'Push', x, y + r + 13); } g.shadowBlur = 0; g.globalAlpha = 1;
+      g.globalAlpha = act ? 1 : 0.5; g.font = `${act ? sm ? 8 : 10.5 : sm ? 7 : 9}px Michroma`; g.textAlign = 'center'; g.fillStyle = hum ? '#9fd4ff' : '#a6ff8c'; g.shadowColor = '#000'; g.shadowBlur = 5; if (act || !sm) { const hw = g.measureText(P.name).width * 0.62 + 4; g.fillText(P.name.toUpperCase(), clamp(x, lx + hw, lx + lw - hw), y - r - 6); } if (act && !tiny) { g.font = `700 ${sm ? 11 : 13}px Rajdhani`; g.fillStyle = '#e6f2ff'; g.fillText(view.role[i] === 'def' ? (hum ? 'Defend' : 'Retake') : 'Push', x, y + r + 13); } g.shadowBlur = 0; g.globalAlpha = 1;
     });
     for (const z of view.zombies.values()) { const [x, y] = this.px(z.x, z.z); this.mark(g, x, y, z, t); }
     // People

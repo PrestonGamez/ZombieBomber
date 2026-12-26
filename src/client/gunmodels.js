@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { cbox, ccyl, paint } from './city.js';
 
 // Finishes: parkerized steel, blued steel, bolts and wear, polymer, wood, brass, and the two stock colors.
-export const STEEL = 0x4a4f55, BLACK = 0x24282c, BARE = 0x8a9096, POLY = 0x363a3e, WOOD = 0x6e3c1c, BRASS = 0xb08a42, OLIVE = 0x4a5138, NICKEL = 0xa9aeb2, TAN = 0x8b7a5a;
+export const STEEL = 0x4a4f55, BLACK = 0x24282c, BARE = 0x8a9096, POLY = 0x363a3e, WOOD = 0x6e3c1c, BRASS = 0xb08a42, OLIVE = 0x4a5138, NICKEL = 0x74797e, TAN = 0x8b7a5a;
 const X = Math.PI / 2;
 
 // Side profile pushed out to a width. holes are cut right through.

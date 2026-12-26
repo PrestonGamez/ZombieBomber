@@ -31,7 +31,7 @@ Phones and tablets get on-screen controls.
 
 ## How a mission works
 
-The city has five districts. Hold both points in the front district and people keep evacuating. Lose both and the front falls back one district, along with everyone still in it. Take both points ahead of you to push the zombies back. Clear the Hive, or hold until everyone is out, to win.
+The city is surrounded. North, East, South and West each have their own front line, with City Hall in the middle. Hold the district in front of the line and people keep evacuating. Lose it and that side falls back one district, along with everyone still in it. Take the point ahead of the line to push that side out again, and clear the nest at the edge of the city to stop zombies coming from there. Burn all four nests, or hold until everyone is out, to win. If City Hall falls, it is over.
 
 ## Add to it
 
@@ -41,8 +41,9 @@ Most of the game is data in [`src/shared/config.js`](src/shared/config.js). Chan
 | --- | --- |
 | Guns, attachments, perks, soldiers, strikes, difficulty | `src/shared/config.js` |
 | Zombie types and what mutates into what | `ZTYPES` and `MUTATIONS` in `src/shared/config.js`, looks in `STRAIN` in `src/client/actors.js` |
-| Streets, buildings, objectives | `src/shared/layout.js` |
-| Gun models | `MODELS` in `src/client/guns.js` |
+| Districts, sides, how far the front lines move | `POINTS`, `SIDES` and `REACH` in `src/shared/config.js` |
+| Streets, buildings, what each district looks like | `src/shared/layout.js` |
+| Gun models | `MODELS` in `src/client/gunmodels.js`, attachments in `src/client/guns.js` |
 | Colors, lighting, sky | `LOOKS` in `src/client/gfx.js` |
 | Textures and pixel size | `src/client/textures.js` |
 | Zombie and squad behavior, spawning, win and loss | `src/shared/sim.js` |
