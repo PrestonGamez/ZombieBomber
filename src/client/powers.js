@@ -59,7 +59,7 @@ export class Powers {
     const jet = A.k === 'a10', rate = jet ? 1.15 : 1.35, sens = 0.0016;
     A.sx = clamp((A.sx || 0) + inp.dx * sens * 2.2, -1, 1); A.sy = clamp((A.sy || 0) + inp.dy * sens * 2.2, -1, 1); // virtual stick, springs back
     const back = Math.exp(-dt * (jet ? 1.7 : 2.4)); A.sx *= back; A.sy *= back;
-    const kx = clamp(A.sx + inp.r * 0.8, -1, 1), ky = clamp(A.sy, -1, 1);
+    const kx = clamp(A.sx + inp.r * 0.8, -1, 1), ky = clamp(A.sy + (inp.p || 0) * 0.8, -1, 1);
     A.tx = lerp(A.tx || 0, kx, 1 - Math.exp(-dt * 6)); A.ty = lerp(A.ty || 0, ky, 1 - Math.exp(-dt * 6));
     this.yaw -= A.tx * rate * dt; this.pitch = clamp(this.pitch - A.ty * rate * 0.85 * dt, -1.35, 0.8); this.roll = lerp(this.roll, -A.tx * (jet ? 1.05 : 0.6), 1 - Math.exp(-dt * 5));
     if (jet) A.speed = clamp(A.speed + inp.f * 34 * dt, 42, 92); else A.speed = Math.min(74, A.speed + dt * 9);
@@ -75,7 +75,7 @@ export class Powers {
       this.v.copy(this.fwd).multiplyScalar(A.speed * dt);
       const hit = this.g.world.raycast(this.pos.x, this.pos.y, this.pos.z, this.fwd.x, this.fwd.y, this.fwd.z, A.speed * dt + 1.5);
       let touch = false; if (!jet) for (const z of this.g.view.zombies.values()) if (Math.abs(z.x - this.pos.x) < 2.4 && Math.abs(z.z - this.pos.z) < 2.4 && Math.abs(z.y + 1 - this.pos.y) < 2.4) { touch = true; break; }
-      if (!jet && (hit.any || touch || this.pos.y < 1.2 || inp.fire && inp.firePressed || A.t < 0.15)) { this.v.copy(this.pos); if (hit.any) this.v.addScaledVector(this.fwd, hit.t); this.queue('cruise', this.v); this.flush(); A.ending = 1.5; A.at = this.v.clone(); c.mesh.visible = false; this.g.gfx.camera.position.copy(this.v).addScaledVector(this.fwd, -26); cam.position.y = Math.max(cam.position.y, this.v.y + 13); }
+      if (!jet && (hit.any || touch || this.pos.y < 1.2 || inp.firePressed || A.t < 0.15)) { this.v.copy(this.pos); if (hit.any) this.v.addScaledVector(this.fwd, hit.t); this.queue('cruise', this.v); this.flush(); A.ending = 1.5; A.at = this.v.clone(); c.mesh.visible = false; this.g.gfx.camera.position.copy(this.v).addScaledVector(this.fwd, -26); cam.position.y = Math.max(cam.position.y, this.v.y + 13); }
       else this.pos.add(this.v);
       c.mesh.position.copy(this.pos); c.mesh.quaternion.copy(this.q);
     } else { A.ending -= dt; cam.lookAt(A.at); if (A.ending <= 0) this.end(); return; }
@@ -90,7 +90,7 @@ export class Powers {
         }
       } else A.gun = 0;
       const tgt = A.lock ? new THREE.Vector3(A.lock.x, A.lock.y + 0.6, A.lock.z) : aimP;
-      if (inp.alt && A.ammo.agm > 0 && !(A.cool.agm > 0) && tgt) { A.ammo.agm--; A.cool.agm = 0.45; const side = A.ammo.agm % 2 ? 1 : -1, s = new THREE.Vector3(side * 5, -0.9, -1).applyQuaternion(this.q).add(this.pos); this.rocket(s, tgt, 'agm', A); S.play('shot', null, null, { w: 'shotgun' }); S.play('whoosh'); }
+      if ((inp.alt || inp.altPressed) && A.ammo.agm > 0 && !(A.cool.agm > 0) && tgt) { A.ammo.agm--; A.cool.agm = 0.45; const side = A.ammo.agm % 2 ? 1 : -1, s = new THREE.Vector3(side * 5, -0.9, -1).applyQuaternion(this.q).add(this.pos); this.rocket(s, tgt, 'agm', A); S.play('shot', null, null, { w: 'shotgun' }); S.play('whoosh'); }
       // chase camera with a little lag
       const cp = new THREE.Vector3(0, 8.2, 19).applyEuler(new THREE.Euler(this.pitch * 0.85, this.yaw, this.roll * 0.35, 'YXZ')).add(this.pos); if (!A.cam) { A.cam = 1; cam.position.copy(cp); } cam.position.lerp(cp, 1 - Math.exp(-dt * 14)); this.v.copy(this.pos).addScaledVector(this.fwd, 60); cam.up.set(0, 1, 0); cam.lookAt(this.v); cam.rotateZ(this.roll * 0.35 + (Math.random() - 0.5) * A.trauma * 0.03);
       this.g.fov = lerp(this.g.fov, 70 + (A.speed - 58) * 0.3, dt * 4);
@@ -115,7 +115,7 @@ export class Powers {
     const jit = A.trauma * 0.02; cam.rotation.set(bp + this.aimPitch + (Math.random() - 0.5) * jit, base + this.aimYaw + (Math.random() - 0.5) * jit, 0, 'YXZ'); cam.position.copy(this.pos); this.fwd.set(0, 0, -1).applyQuaternion(cam.quaternion);
     const c = this.craft('me', 'gunship'); c.mesh.visible = false; A.sel = A.sel ?? 0; if (inp.num) A.sel = clamp(inp.num - 1, 0, 2); if (inp.wheel) A.sel = (A.sel + (inp.wheel > 0 ? 1 : 2)) % 3; if (inp.altPressed) A.sel = (A.sel + 1) % 3;
     const K = ['g25', 'g40', 'g105'][A.sel], rate = { g25: 0.075, g40: 0.5, g105: 2.6 }[K]; A.aim = this.cast(this.pos, this.fwd); this.g.fov = lerp(this.g.fov, inp.zoom ? 16 : 30, 1 - Math.exp(-dt * 9));
-    if (inp.fire && A.ammo[K] > 0 && !(A.cool[K] > 0)) {
+    if ((inp.fire || inp.firePressed) && A.ammo[K] > 0 && !(A.cool[K] > 0)) {
       A.cool[K] = rate; A.ammo[K]--; const d = this.fwd.clone(), sp = K === 'g25' ? 0.014 : 0.004; d.x += (Math.random() - 0.5) * sp; d.y += (Math.random() - 0.5) * sp; d.z += (Math.random() - 0.5) * sp; d.normalize(); const h = this.cast(this.pos, d); A.trauma = Math.min(1.6, A.trauma + { g25: 0.12, g40: 0.5, g105: 1.6 }[K]);
       const from = this.pos.clone().addScaledVector(this.fwd, 6); from.y -= 2; S.play(K === 'g25' ? 'brrt' : 'boom', null, null, { r: K === 'g105' ? 5 : 2.4 });
       if (h) { this.g.fx.tracer(f3(from), f3(h), [9, 9, 9], K === 'g25' ? 0.12 : 0.4, K === 'g25' ? 480 : 260); setTimeout(() => this.active === A && this.queue(K, h), h.distanceTo(from) / (K === 'g25' ? 0.48 : 0.26)); }

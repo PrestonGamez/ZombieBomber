@@ -6,7 +6,7 @@ import { patch } from './gfx.js';
 import { WEAPON_IDS } from '../shared/config.js';
 import { MODELS, magParts, extr, STEEL, BLACK, POLY } from './gunmodels.js';
 
-const DRK = BLACK, MET = STEEL, X = Math.PI / 2;
+const RED = [9, 0.35, 0.2], BLUE = [0.6, 3.2, 8], DRK = BLACK, MET = STEEL, X = Math.PI / 2;
 
 export function buildGun(id, att = {}) {
   const m = MODELS[id](), P = [...m.p, ...magParts(m.mag, att.mag)], glow = [];
@@ -16,8 +16,8 @@ export function buildGun(id, att = {}) {
     const [f, top, r] = m.iron; sight = top; if (m.bead) glow.push([0, top - 0.002, -f, 0.0022]);
     else { const base = m.muzzle < 0.3 ? ry : ry + 0.004, small = m.muzzle < 0.3, w = small ? 0.0042 : 0.0045, ear = small ? base : top - 0.011; if (!m.ring) P.push(cbox(0.0028, 0.014, 0.004, DRK, 0, top - 0.007, -f)); P.push(...[-1, 1].map(q => cbox(w, top - ear + 0.001, 0.007, DRK, q * (w / 2 + 0.0035), (top + ear) / 2, -r))); if (!small) P.push(cbox(0.016, ear - base + 0.001, 0.006, DRK, 0, (ear + base) / 2, -r), cbox(0.022, 0.006, 0.022, DRK, 0, base - 0.001, -r)); glow.push([0, top - 0.002, -f + 0.003, m.muzzle < 0.3 ? 0.0014 : 0.0022]); }
   } else if (optic === 'iron' && m.hip) sight = ry + 0.03; else if (optic === 'iron') { sight = ry + 0.024; const f = m.muzzle - 0.05; P.push(cbox(0.003, sight - m.my, 0.005, DRK, 0, (sight + m.my) / 2, -f), ...[-1, 1].map(q => cbox(0.006, 0.024, 0.008, DRK, q * 0.007, ry + 0.012, -rz + 0.03))); glow.push([0, sight - 0.002, -f + 0.004, 0.0022]); }
-  else if (optic === 'dot') { sight = ry + 0.034; P.push(cbox(0.03, 0.014, 0.05, DRK, 0, ry + 0.007, -rz), ...[-1, 1].map(s => cbox(0.004, 0.042, 0.013, MET, s * 0.021, ry + 0.034, -rz)), cbox(0.046, 0.004, 0.02, MET, 0, ry + 0.056, -rz)); glow.push([0, sight, -rz, 0.0022]); }
-  else if (optic === 'holo') { sight = ry + 0.034; P.push(cbox(0.04, 0.018, 0.085, POLY, 0, ry + 0.008, -rz), ...[-1, 1].map(s => cbox(0.005, 0.05, 0.05, POLY, s * 0.028, ry + 0.036, -rz - 0.012)), cbox(0.061, 0.006, 0.05, POLY, 0, ry + 0.062, -rz - 0.012)); glow.push([0, sight, -rz - 0.02, 0.0018], ['ring', sight, -rz - 0.02, 0.013]); }
+  else if (optic === 'dot') { sight = ry + 0.034; P.push(cbox(0.03, 0.014, 0.05, DRK, 0, ry + 0.007, -rz), ...[-1, 1].map(s => cbox(0.004, 0.042, 0.013, MET, s * 0.021, ry + 0.034, -rz)), cbox(0.046, 0.004, 0.02, MET, 0, ry + 0.056, -rz)); glow.push([0, sight, -rz, 0.0022, RED]); }
+  else if (optic === 'holo') { sight = ry + 0.034; P.push(cbox(0.04, 0.018, 0.085, POLY, 0, ry + 0.008, -rz), ...[-1, 1].map(s => cbox(0.005, 0.05, 0.05, POLY, s * 0.028, ry + 0.036, -rz - 0.012)), cbox(0.061, 0.006, 0.05, POLY, 0, ry + 0.062, -rz - 0.012)); glow.push([0, sight, -rz - 0.02, 0.0018, RED], ['ring', sight, -rz - 0.02, 0.013, RED]); }
   else { scoped = true; sight = ry + 0.042; P.push(ccyl(0.017, 0.017, 0.17, 14, DRK, 0, sight, -rz, X), ccyl(0.027, 0.02, 0.06, 16, DRK, 0, sight, -rz - 0.11, X), ccyl(0.021, 0.023, 0.05, 16, DRK, 0, sight, -rz + 0.1, X), cbox(0.024, 0.03, 0.02, MET, 0, ry + 0.012, -rz - 0.045), cbox(0.024, 0.03, 0.02, MET, 0, ry + 0.012, -rz + 0.045), ccyl(0.01, 0.01, 0.02, 10, MET, 0, sight + 0.022, -rz), ccyl(0.01, 0.01, 0.02, 10, MET, 0.022, sight, -rz, 0, X)); glow.push(['lens', sight, -rz - 0.141, 0.022]); }
   let mz = m.muzzle; const wide = m.hip ? 3 : 1, round = (r, z0, z1, c, n = 16) => ccyl(r * wide, r * wide, z1 - z0, n, c, 0, m.my, -(z0 + z1) / 2, X); // the minigun's go around all six barrels
   if (att.muzzle === 'silencer') { P.push(round(0.0175, mz - 0.01, mz + 0.165, DRK), round(0.0185, mz - 0.015, mz + 0.012, MET), round(0.0181, mz + 0.15, mz + 0.158, MET)); mz += 0.165; }
@@ -28,8 +28,8 @@ export function buildGun(id, att = {}) {
   if (att.grip === 'angled') P.push(extr([[uz - 0.06, uy], [uz + 0.05, uy], [uz + 0.04, uy - 0.014], [uz - 0.03, uy - 0.05], [uz - 0.06, uy - 0.04]], 0.03, POLY, 0.006));
   if (att.grip === 'laser') { P.push(cbox(0.026, 0.024, 0.07, DRK, 0, uy - 0.014, -uz)); glow.push([0, uy - 0.014, -uz - 0.037, 0.006]); }
   const flat = P.map(g => { const h = g.index ? g.toNonIndexed() : g; if (h.attributes.uv) h.deleteAttribute('uv'); return h; });
-  const lights = glow.map(([k, y, z, r]) => { const g = k === 'ring' ? new THREE.RingGeometry(r * 0.86, r, 28) : k === 'lens' ? new THREE.CircleGeometry(r, 18).rotateY(Math.PI) : new THREE.BoxGeometry(r * 2, r * 2, 0.0015); return g.translate(k === 'ring' || k === 'lens' ? 0 : k, y, z); });
-  return { body: mergeGeometries(flat), glow: lights.length ? mergeGeometries(lights.map(g => { const h = g.toNonIndexed(); return h; })) : null, muzzle: new THREE.Vector3(0, m.my, -mz), sight, scoped, under: m.hold || m.under, hip: !!m.hip, len: m.muzzle };
+  const lights = glow.map(([k, y, z, r, c = BLUE]) => { const g = k === 'ring' ? new THREE.RingGeometry(r * 0.86, r, 28) : k === 'lens' ? new THREE.CircleGeometry(r, 18).rotateY(Math.PI) : new THREE.BoxGeometry(r * 2, r * 2, 0.0015); const n = g.attributes.position.count, col = new Float32Array(n * 3); for (let i = 0; i < n; i++) col.set(c, i * 3); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); return g.translate(k === 'ring' || k === 'lens' ? 0 : k, y, z); });
+  return { body: mergeGeometries(flat), glow: lights.length ? mergeGeometries(lights.map(g => { const h = g.toNonIndexed(); return h; })) : null, muzzle: new THREE.Vector3(0, m.my, -mz), sight, scoped, glass: optic === 'dot' || optic === 'holo', under: m.hold || m.under, hip: !!m.hip, len: m.muzzle };
 }
 export const worldGuns = () => WEAPON_IDS.map(id => buildGun(id).body);
 
@@ -44,7 +44,7 @@ export const gunMaterial = () => patch(new THREE.MeshStandardMaterial({ vertexCo
 
 export class ViewModel {
   constructor(gfx) {
-    this.gfx = gfx; this.root = new THREE.Group(); gfx.vm.add(this.root); this.mat = gunMaterial(); this.glowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.6, 3.2, 8), side: THREE.DoubleSide });
+    this.gfx = gfx; this.root = new THREE.Group(); gfx.vm.add(this.root); this.mat = gunMaterial(); this.glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
     this.gun = new THREE.Group(); this.root.add(this.gun); this.body = new THREE.Mesh(undefined, this.mat); this.glow = new THREE.Mesh(undefined, this.glowMat); this.gun.add(this.body, this.glow);
     const sl = 0x3a4656, gl = 0x171b20, arm = s => { const g = new THREE.Group(), P = [ccyl(0.036, 0.058, 0.55, 14, sl, 0, 0, 0.335, X), ccyl(0.0385, 0.0385, 0.012, 12, 0x2f9dff, 0, 0, 0.07, X), ccyl(0.03, 0.034, 0.05, 10, gl, 0, 0, 0.04, X), cbox(0.066, 0.036, 0.075, gl, 0, 0, -0.012), ...[0, 1, 2, 3].map(i => cbox(0.015, 0.02, 0.055, gl, -0.025 + i * 0.0166, -0.017, -0.055, 0.9)), cbox(0.018, 0.02, 0.055, gl, s * -0.04, 0.008, -0.03, 0.2, s * 0.5)]; g.add(new THREE.Mesh(mergeGeometries(P.map(q => { const h = q.index ? q.toNonIndexed() : q; if (h.attributes.uv) h.deleteAttribute('uv'); return h; })), this.mat)); this.gun.add(g); return g; };
     this.rh = arm(1); this.lh = arm(-1);
@@ -60,7 +60,7 @@ export class ViewModel {
     this.sway.x += (THREE.MathUtils.clamp(-st.lookX * 0.0011, -0.035, 0.035) - this.sway.x) * Math.min(1, dt * 12); this.sway.y += (THREE.MathUtils.clamp(st.lookY * 0.0011, -0.03, 0.03) - this.sway.y) * Math.min(1, dt * 12);
     const mv = st.grounded ? Math.min(1, st.speed / 7) : 0; this.bob += dt * (6 + st.speed * 0.95); const a = st.ads, h = 1 - a * 0.92;
     const bx = Math.cos(this.bob) * 0.011 * mv * h, by = -Math.abs(Math.sin(this.bob)) * 0.013 * mv * h + Math.sin(st.time * 1.6) * 0.0018 * h;
-    const hip = m.hip ? [0.19, -0.25, -0.5] : m.len < 0.3 ? [0.13, -0.13, -0.46] : [0.165, -0.175, -0.44], aimZ = m.len < 0.3 ? -0.42 : m.scoped ? -0.3 : -0.34;
+    const hip = m.hip ? [0.19, -0.25, -0.5] : m.len < 0.3 ? [0.13, -0.13, -0.46] : [0.165, -0.175, -0.44], aimZ = m.len < 0.3 ? -0.42 : m.scoped ? -0.3 : m.glass ? -0.17 : -0.34; // reflex and holo sights come right up to your eye
     const g = this.gun, r = st.reload >= 0 ? Math.sin(Math.min(1, st.reload * 1.02) * Math.PI) : 0, eq = this.eq * this.eq;
     g.position.set(hip[0] * (1 - a) + bx + this.sway.x * h, (hip[1] * (1 - a) - m.sight * a) + by + this.sway.y * h - eq * 0.25 - r * 0.05, (hip[2] * (1 - a) + aimZ * a) + this.kick * 0.035);
     g.rotation.set(this.kickRot * (1 - a * 0.7) + this.sway.y * 1.2 * h - eq * 0.9 + r * 0.42, this.sway.x * 1.6 * h + (1 - a) * 0.035 + this.side * h, (st.slide ? 0.3 : 0) * h - this.sway.x * 1.5 * h + r * -0.55 + bx * 1.2);

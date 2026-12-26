@@ -12,14 +12,14 @@ export class Recon {
   constructor(canvas, layout, on) {
     this.c = canvas; this.g = canvas.getContext('2d'); this.L = layout; this.on = on; this.open = false; this.hover = -1; this.mouse = [-1, -1]; this.gb = spr(BL, 32); this.gg = spr(GR, 32); this.gw = spr('#ffffff', 32); this.pc = PLAYER_COLORS.map(c => spr(css(c), 32)); this.intro = 0;
     canvas.addEventListener('pointermove', e => { this.mouse = [e.clientX, e.clientY]; });
-    canvas.addEventListener('pointerdown', e => { this.mouse = [e.clientX, e.clientY]; this.pick(); if (this.hover >= 0) this.on.pick(this.hover); });
+    canvas.addEventListener('pointerdown', e => { this.mouse = [e.clientX, e.clientY]; if (e.pointerType !== 'mouse') { const was = this.tap; this.tap = null; this.pick(44); this.select(this.hover < 0 ? was ?? -1 : this.hover); return; } this.tap = null; this.pick(); if (this.hover >= 0) this.on.pick(this.hover); });
     this.mini = this.paint(BX * 3, BZ * 3, true, 1.5);
   }
   show(v) { this.open = v; this.c.style.display = v ? 'block' : 'none'; if (v) { this.intro = 0; this.resize(); } }
   resize() {
     const d = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight; this.c.width = W * d; this.c.height = H * d; this.d = d; this.W = W; this.H = H;
     this.port = H > W * 1.05; const low = H < 520, top = this.port ? 128 : low ? 74 : 112, bot = this.port ? 178 : low ? 22 : 34; // the strain key sits beside the map, or under it on a phone held upright
-    const w = W - (this.port ? 24 : 420), h = H - top - bot; this.k = Math.min(w / (BX * 2), h / (BZ * 2)); this.ox = W / 2; this.oy = top + h / 2;
+    const w = W - (this.port ? 24 : 420), h = H - top - bot; this.k = Math.min(w / (BX * 2), h / (BZ * 2)); this.ox = W / 2 - (low && W < 760 ? 24 : 0); this.oy = top + h / 2;
     this.base = this.paint(W * d, H * d, false, this.k * d);
   }
   px(x, z) { return [this.ox + x * this.k, this.oy + z * this.k]; }
@@ -44,8 +44,10 @@ export class Recon {
     return c;
   }
 
-  pick() { // nearest soldier to the pointer
-    let best = 26, h = -1; for (const s of this.view.soldiers) { if (s.hp <= 0) continue; const [x, y] = this.px(s.x, s.z), d = Math.hypot(x - this.mouse[0], y - this.mouse[1]); if (d < best) { best = d; h = s.id; } } this.hover = h;
+  select(i) { this.tap = i; this.hover = i; this.on.select(i); }
+  pick(reach = 26) { // nearest soldier to the pointer, or the one a finger chose
+    if (this.tap != null) { const s = this.view.soldiers[this.tap]; if (this.tap >= 0 && s.hp <= 0) this.select(-1); this.hover = this.tap; return; }
+    let best = reach, h = -1; for (const s of this.view.soldiers) { if (s.hp <= 0) continue; const [x, y] = this.px(s.x, s.z), d = Math.hypot(x - this.mouse[0], y - this.mouse[1]); if (d < best) { best = d; h = s.id; } } this.hover = h;
   }
 
   burst(g, x, y, s, col, t) { // survey flare from the reference image
@@ -104,9 +106,9 @@ export class Recon {
       if (s.hp < 0.45) { g.strokeStyle = '#ff5a4a'; g.beginPath(); g.arc(x, y, 9, -1.57, -1.57 + s.hp * 6.28); g.stroke(); }
       if (pl) { g.font = '700 13px Rajdhani'; g.textAlign = 'center'; g.fillStyle = css(PLAYER_COLORS[s.ctrl % 6]); g.fillText(mine ? 'You' : view.name(s.ctrl), x, y - 13); }
     }
-    if (this.hover >= 0) { const s = view.soldiers[this.hover], [x, y] = this.px(s.x, s.z), taken = s.ctrl >= 0 && me !== s.id; line(0, y, W, y, '#fff', 0.8, 10); line(x, 0, x, H, '#fff', 0.8, 10); this.burst(g, x, y, 46, BL, t * 3);
-      const w = 214, bx = clamp(x + 18, 8, W - w - 8), by = clamp(y + 18, 8, H - 92); g.fillStyle = 'rgba(3,8,14,.93)'; g.fillRect(bx, by, w, 72); g.strokeStyle = 'rgba(120,195,255,.8)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, w - 1, 71); g.textAlign = 'left'; g.font = '13px Michroma'; g.fillStyle = '#eaf5ff'; g.fillText(view.roster(s.id), bx + 12, by + 22);
-      g.font = '500 15px Rajdhani'; g.fillStyle = '#9fc6e6'; g.fillText(`${CLASSES[view.cls(s.id)].name}${s.y > 5 ? ', rooftop' : ''}`, bx + 12, by + 41); g.fillStyle = 'rgba(255,255,255,.14)'; g.fillRect(bx + 12, by + 51, 120, 5); g.fillStyle = s.hp < 0.45 ? '#ff5a4a' : BL; g.fillRect(bx + 12, by + 51, 120 * s.hp, 5); g.font = '700 14px Rajdhani'; g.textAlign = 'right'; g.fillStyle = taken ? '#ffb52e' : '#fff'; g.fillText(taken ? 'Taken' : 'Drop in', bx + w - 12, by + 58); }
+    if (this.hover >= 0) { const s = view.soldiers[this.hover], finger = this.tap != null, [x, y] = this.px(s.x, s.z), taken = s.ctrl >= 0 && me !== s.id; line(0, y, W, y, '#fff', 0.8, 10); line(x, 0, x, H, '#fff', 0.8, 10); this.burst(g, x, y, 46, BL, t * 3);
+      if (!finger) { const w = 214, bx = clamp(x + 18, 8, W - w - 8), by = clamp(y + 18, 8, H - 92); g.fillStyle = 'rgba(3,8,14,.93)'; g.fillRect(bx, by, w, 72); g.strokeStyle = 'rgba(120,195,255,.8)'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, w - 1, 71); g.textAlign = 'left'; g.font = '13px Michroma'; g.fillStyle = '#eaf5ff'; g.fillText(view.roster(s.id), bx + 12, by + 22);
+      g.font = '500 15px Rajdhani'; g.fillStyle = '#9fc6e6'; g.fillText(`${CLASSES[view.cls(s.id)].name}${s.y > 5 ? ', rooftop' : ''}`, bx + 12, by + 41); g.fillStyle = 'rgba(255,255,255,.14)'; g.fillRect(bx + 12, by + 51, 120, 5); g.fillStyle = s.hp < 0.45 ? '#ff5a4a' : BL; g.fillRect(bx + 12, by + 51, 120 * s.hp, 5); g.font = '700 14px Rajdhani'; g.textAlign = 'right'; g.fillStyle = taken ? '#ffb52e' : '#fff'; g.fillText(taken ? 'Taken' : 'Drop in', bx + w - 12, by + 58); } }
     this.c.style.cursor = this.hover >= 0 ? 'pointer' : 'crosshair';
     // Strain key with live counts
     const cnt = new Array(ZTYPES.length).fill(0); let evo = 0; for (const z of view.zombies.values()) { cnt[z.type]++; if (z.evo) evo++; }

@@ -1,6 +1,6 @@
 // Game shell: screens, input, first person play, camera flights and the frame loop.
 import * as THREE from 'three';
-import { WEAPONS, WEAPON_IDS, ATTACHMENTS, PERKS, PERK_SLOTS, CLASSES, POWERS, DIFFICULTY, ZTYPES, SIDES, POINTS, defOf, pushOf, GRENADE, BLASTS, SIDEARMS, PLAYER_HP, DEFAULT_LOADOUT, resolveGun, clamp, lerp } from '../shared/config.js';
+import { WEAPONS, WEAPON_IDS, ATTACHMENTS, PERKS, PERK_SLOTS, CLASSES, POWERS, DIFFICULTY, ZTYPES, SIDES, POINTS, angDiff, defOf, pushOf, GRENADE, BLASTS, SIDEARMS, PLAYER_HP, DEFAULT_LOADOUT, resolveGun, clamp, lerp } from '../shared/config.js';
 import { buildLayout, groundH } from '../shared/layout.js';
 import { CollisionWorld } from '../shared/physics.js';
 import { FLAG } from '../shared/protocol.js';
@@ -16,6 +16,7 @@ import { Powers } from './powers.js';
 import { Recon } from './recon.js';
 import { View } from './view.js';
 import { HostNet, GuestNet, explain } from './net.js';
+import { Touch } from './touch.js';
 
 const $ = id => document.getElementById(id), store = { get(k, d) { try { return JSON.parse(localStorage.getItem('zb.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('zb.' + k, JSON.stringify(v)); } catch { /* private mode */ } } };
 const params = new URLSearchParams(location.search), fmt = n => Math.round(n).toLocaleString('en-US');
@@ -23,14 +24,14 @@ const POWER_KEYS = Object.keys(POWERS), ease = t => 1 - Math.pow(1 - t, 4), smoo
 
 class Game {
   constructor() {
-    this.set = { sens: 1, fov: 90, vol: 0.7, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'medium', name: '', diff: 'normal', ...store.get('settings', {}) }; if (params.get('q')) this.set.quality = params.get('q');
+    this.set = { sens: 1, fov: 90, vol: 0.7, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'medium', name: '', diff: 'normal', aimHold: 0, assist: 1, size: 1, ...store.get('settings', {}) }; if (params.get('q')) this.set.quality = params.get('q');
     this.load = { ...DEFAULT_LOADOUT(), ...store.get('loadout', {}) }; this.sane();
     this.layout = buildLayout(); this.world = new CollisionWorld(this.layout.colliders);
     this.gfx = new Gfx($('gl'), this.set.quality); this.city = buildCity(this.layout, this.gfx);
     this.actors = new Actors(this.gfx.scene, worldGuns()); this.rag = new RagdollSystem(this.world, { low: 28, medium: 50, high: 70 }[this.gfx.qName]);
     this.fx = new FX(this.gfx, this.world, this.layout); this.sound = new Sound(); this.sound.vol = this.set.vol; this.mover = new Mover(this.world); this.vm = new ViewModel(this.gfx); this.powers = new Powers(this); this.view = new View();
-    this.recon = new Recon($('map'), this.layout, { pick: i => this.pickSoldier(i) }); this.ov = $('ov'); this.o2 = this.ov.getContext('2d');
-    this.state = 'menu'; this.time = 0; this.fov = this.set.fov; this.me = -1; this.nades = []; this.globs = []; this.dying = []; this.keys = {}; this.inp = { dx: 0, dy: 0, fire: false, alt: false, wheel: 0 }; this.hitT = 0; this.hurtT = 0; this.dirs = []; this.touch = false;
+    this.recon = new Recon($('map'), this.layout, { pick: i => this.pickSoldier(i), select: i => this.mapSelect(i) }); this.ov = $('ov'); this.o2 = this.ov.getContext('2d');
+    this.state = 'menu'; this.time = 0; this.fov = this.set.fov; this.me = -1; this.nades = []; this.globs = []; this.dying = []; this.keys = {}; this.inp = { dx: 0, dy: 0, fire: false, alt: false, wheel: 0 }; this.hitT = 0; this.hurtT = 0; this.dirs = []; this.touch = false; this.pad = new Touch(this);
     this.preview = new THREE.Group(); this.pvMat = gunMaterial(); this.pvBody = new THREE.Mesh(undefined, this.pvMat); this.pvGlow = new THREE.Mesh(undefined, this.vm.glowMat); this.preview.add(this.pvBody, this.pvGlow); this.preview.visible = false; this.gfx.vm.add(this.preview); this.vm.root.visible = false;
     this.ui(); this.input(); this.resize(); addEventListener('resize', () => this.resize());
     this.last = performance.now(); this.loop = this.loop.bind(this); if (!params.has('manual')) requestAnimationFrame(this.loop);
@@ -49,8 +50,9 @@ class Game {
     click('solo', () => { named(); this.net = new HostNet(this.cb()); this.code = null; this.openArmory(true); });
     click('host', async () => { const n = named(); $('menumsg').textContent = 'Opening a lobby'; $('host').disabled = true; this.net = new HostNet(this.cb()); try { this.code = await this.net.open(n); $('menumsg').textContent = ''; this.names = [n]; this.openArmory(true); } catch (e) { $('menumsg').textContent = explain(e); this.net.close(); this.net = null; } $('host').disabled = false; });
     $('joinform').addEventListener('submit', async e => { e.preventDefault(); this.sound.start(); const c = $('code').value.trim(); if (c.length !== 5) { $('menumsg').textContent = 'Codes are five letters or numbers.'; return; } $('menumsg').textContent = 'Connecting'; this.net = new GuestNet(this.cb()); try { await this.net.join(c, named()); this.code = c.toUpperCase(); $('menumsg').textContent = ''; if (this.state === 'menu') this.openArmory(false); } catch (err) { $('menumsg').textContent = explain(err); this.net?.close(); this.net = null; } });
-    click('opts', () => this.pause(true)); click('resume', () => this.resume()); click('deploy', () => this.deploy()); click('mapback', () => this.closeMap()); click('quit', () => this.quit()); click('tomenu', () => this.quit()); click('again', () => this.send({ t: 'restart' }));
+    click('opts', () => this.pause(true)); click('resume', () => this.resume()); click('deploy', () => this.deploy()); click('mapback', () => this.closeMap()); click('mapdrop', () => this.pickSoldier(this.recon.hover)); click('quit', () => this.quit()); click('tomenu', () => this.quit()); click('again', () => this.send({ t: 'restart' }));
     for (const [id, k] of [['sens', 'sens'], ['fov', 'fov'], ['vol', 'vol']]) { $(id).value = S[k]; $(id).addEventListener('input', () => { S[k] = +$(id).value; if (k === 'vol') this.sound.setVolume(S.vol); this.save(); }); }
+    const size = () => document.body.style.setProperty('--bs', S.size); size(); $('size').value = S.size; $('size').addEventListener('input', () => { S.size = +$('size').value; size(); this.save(); }); for (const k of ['aimHold', 'assist']) { $(k).value = S[k]; $(k).addEventListener('change', () => { S[k] = +$(k).value; this.inp.alt = false; this.save(); }); }
     $('quality').value = this.gfx.qName; $('quality').addEventListener('change', () => { S.quality = $('quality').value; this.save(); this.gfx.dyn = 1; this.gfx.setQuality(S.quality); });
     $('strikes').innerHTML = POWER_KEYS.map((k, i) => `<div class="stk" data-k="${k}"><kbd>${i + 3}</kbd>${POWERS[k].name}<small></small></div>`).join('');
     $('mapstrikes').innerHTML = POWER_KEYS.map(k => `<button data-k="${k}">${POWERS[k].name}<small></small></button>`).join(''); $('mapstrikes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) this.callPower(b.dataset.k); });
@@ -76,6 +78,7 @@ class Game {
     const m = buildGun(id, side ? {} : c); this.pvBody.geometry = m.body; this.pvGlow.visible = !!m.glow; if (m.glow) this.pvGlow.geometry = m.glow; m.body.computeBoundingBox(); this.pvBox = m.body.boundingBox; this.pvSpin = 0;
   }
   async deploy() {
+    this.wide();
     $('armory').hidden = true; this.save(); this.view = new View(); this.me = -1; this.want = null; if (this.isHost && !this.net.running) this.net.start(this.set.name || 'Survivor', this.set.diff); this.send({ t: 'load', perks: this.load.perks });
     this.intro = true; this.openMap('Pick a blue dot to drop into that soldier.'); this.banner('The city is surrounded', 'They are on every side. Hold the outer districts and burn the nests behind them.', '#1f8dff', 5);
   }
@@ -103,18 +106,34 @@ class Game {
     addEventListener('wheel', e => { if (live()) { this.inp.wheel = Math.sign(e.deltaY); if (this.state === 'play') this.swap(1 - this.slot); } }, { passive: true });
     document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && !this.noLock && !this.touch && live()) this.pause(); });
     addEventListener('beforeunload', e => { if (this.net && this.state !== 'armory' && this.state !== 'menu') e.preventDefault(); });
-    // Touch: left stick moves, anywhere else looks
-    addEventListener('touchstart', () => { if (this.touch) return; this.touch = true; document.body.classList.add('touchy'); this.sound.start(); }, { passive: true });
-    const st = $('stick'), k = st.firstElementChild; let sid = null, look = null; this.tv = [0, 0];
-    st.addEventListener('touchstart', e => { sid = e.changedTouches[0].identifier; e.stopPropagation(); });
-    addEventListener('touchstart', e => { if (!live() || e.target.closest('button, #stick')) return; const t = e.changedTouches[0]; look = { id: t.identifier, x: t.clientX, y: t.clientY }; }, { passive: true });
-    addEventListener('touchmove', e => { for (const t of e.changedTouches) { if (t.identifier === sid) { const r = st.getBoundingClientRect(); let x = (t.clientX - r.left - 64) / 50, y = (t.clientY - r.top - 64) / 50; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } this.tv = [x, -y]; k.style.transform = `translate(${x * 40}px,${y * 40}px)`; } else if (look && t.identifier === look.id) { this.inp.dx += (t.clientX - look.x) * 3.2; this.inp.dy += (t.clientY - look.y) * 3.2; look.x = t.clientX; look.y = t.clientY; } } }, { passive: true });
-    addEventListener('touchend', e => { for (const t of e.changedTouches) { if (t.identifier === sid) { sid = null; this.tv = [0, 0]; k.style.transform = ''; } if (look?.id === t.identifier) look = null; } });
-    for (const b of document.querySelectorAll('[data-t]')) { const a = b.dataset.t, dn = v => { if (a === 'fire') { this.inp.fire = v; if (v) this.inp.firePressed = true; } else if (a === 'aim') { if (v) { if (this.state === 'power') { this.inp.alt = this.inp.altPressed = true; setTimeout(() => { this.inp.alt = false; }, 80); } else this.inp.alt = !this.inp.alt; } } else if (a === 'jump') { this.keys.Space = v; if (v) this.freshJump = true; } else if (a === 'duck') this.keys.ShiftLeft = v; else if (v && a === 'reload') this.reload(); else if (v && a === 'nade') this.throwNade(); else if (v && a === 'swap') this.swap(1 - this.slot); else if (v && a === 'map' && this.state === 'play') this.openMap(); }; b.addEventListener('touchstart', e => { e.preventDefault(); dn(true); }); b.addEventListener('touchend', e => { e.preventDefault(); dn(false); }); }
+    // Whichever you used last, a finger or a mouse, decides the controls
+    addEventListener('pointerdown', e => this.useTouch(e.pointerType !== 'mouse'), true); if (matchMedia('(hover: none) and (pointer: coarse)').matches) this.useTouch(true);
+  }
+  useTouch(v) {
+    if (this.touch === v) return; this.touch = v; document.body.classList.toggle('touchy', v); $('touch').hidden = !v || !['play', 'power'].includes(this.state); $('senslabel').textContent = v ? 'Look speed' : 'Mouse speed'; if (!v) this.pad.reset();
+    $('fulltip').hidden = !(v && /iPhone|iPod/.test(navigator.userAgent) && !navigator.standalone);
+  }
+  // Android can go full screen and turn sideways by itself. iPhones only do that from the Home Screen.
+  async wide() { if (!this.touch || document.fullscreenElement || !document.documentElement.requestFullscreen) return; try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); } catch { /* not allowed here */ } }
+
+  // Help for thumbs: aiming slows down over a zombie, drifts toward it, and jumps to it when you raise the sight.
+  assist(dt) {
+    const m = this.mover, I = this.inp; this.snapT = Math.max(0, (this.snapT || 0) - dt); this.slow = 1; if (!this.touch || !this.set.assist) return;
+    const snap = this.snapT > 0, cone = snap ? 0.16 : lerp(0.1, 0.065, this.ads); let best = null, bs = cone;
+    for (const z of this.view.zombies.values()) {
+      const dx = z.x - m.x, dz = z.z - m.z, d = Math.hypot(dx, dz); if (d < 1 || d > 60 || z.dead) continue; const y = angDiff(m.yaw, Math.atan2(-dx, -dz)); if (Math.abs(y) > cone + 0.4 / d) continue;
+      const s = ZTYPES[z.type].scale, pit = h => Math.atan2(z.y + h * s - m.eyeY, d), p = clamp(m.pitch, pit(0.9), pit(1.62)) - m.pitch, off = Math.max(0, Math.abs(y) - 0.2 * s / d), a = Math.hypot(off, p); if (a >= bs) continue;
+      if (!this.world.los(m.x, m.eyeY, m.z, z.x, z.y + 1.3 * s, z.z)) continue; bs = a; best = [y, p, a];
+    }
+    if (!best) return; const [y, p, a] = best, near = 1 - a / cone; this.slow = 1 - 0.45 * near;
+    if (snap || I.fire || this.pad.looking || this.pad.move[0] || this.pad.move[1]) { const r = (snap ? 3.4 : I.fire ? 0.75 : 0.4) * (snap ? 1 : near) * dt; m.yaw += clamp(y, -r, r) * Math.min(1, snap ? 1 : 0.35 + a / cone); m.pitch += clamp(p, -r, r); }
   }
 
   // ---- map and the flight between soldiers -----------------------------------------------------
-  openMap(msg) { this.powers.end(); this.state = 'map'; this.recon.view = this.view; this.recon.show(true); $('maphead').hidden = false; $('mapmsg').textContent = msg || 'Pick a blue dot to switch to that soldier.'; $('mapback').hidden = this.me < 0; $('hud').hidden = true; $('touch').hidden = true; this.inp.fire = this.inp.alt = false; this.keys = {}; document.exitPointerLock?.(); this.sound.play('click'); }
+  openMap(msg) { this.powers.end(); this.state = 'map'; this.recon.view = this.view; this.recon.show(true); $('maphead').hidden = false; this.pad.reset(); if (this.touch) this.recon.select(this.suggest()); $('mapmsg').textContent = msg || 'Pick a blue dot to switch to that soldier.'; $('mapback').hidden = this.me < 0; $('hud').hidden = true; $('touch').hidden = true; this.inp.fire = this.inp.alt = false; this.keys = {}; document.exitPointerLock?.(); this.sound.play('click'); }
+  // Phones pick in two steps, because thumbs are bigger than dots. It starts on someone near the weakest point.
+  suggest() { const V = this.view, need = V.role.map((r, i) => i).filter(i => V.role[i] === 'def').sort((a, b) => V.points[a].prog - V.points[b].prog)[0] ?? 12, P = this.layout.points[need]; let b = -1, bd = 1e9; for (const s of V.soldiers) { if (s.hp <= 0 || s.ctrl >= 0 || s.id === this.me || !s.h.length) continue; const d = Math.hypot(s.x - P.x, s.z - P.z); if (d < bd) { bd = d; b = s.id; } } return b; }
+  mapSelect(i) { const b = $('mapdrop'), s = this.view.soldiers[i]; b.hidden = !this.touch || i < 0 || this.state !== 'map'; if (b.hidden) return; b.textContent = s.ctrl >= 0 && i !== this.me ? `${this.view.roster(i)} is taken` : `${i === this.me ? 'Back to' : 'Drop in as'} ${this.view.roster(i)}`; const n = document.createElement('small'); n.textContent = `${CLASSES[this.view.cls(i)].name}${s.y > 5 ? ' on a rooftop' : ''}`; b.append(n); }
   closeMap() { if (this.me < 0) return; this.state = 'play'; this.recon.show(false); $('maphead').hidden = true; $('hud').hidden = false; $('touch').hidden = !this.touch; this.lock(); }
   pickSoldier(i) {
     const s = this.view.soldiers[i]; if (!s || s.hp <= 0 || this.want != null) return; if (i === this.me) { this.closeMap(); return; }
@@ -186,14 +205,14 @@ class Game {
 
   play(dt) {
     const m = this.mover, k = this.keys, I = this.inp, G = this.gun, S = this.set, cam = this.gfx.camera;
-    const zoom = lerp(1, Math.tan(G.fov * Math.PI / 360) / Math.tan(S.fov * Math.PI / 360), this.ads), sens = 0.0022 * S.sens * zoom; m.yaw -= I.dx * sens; m.pitch = clamp(m.pitch - I.dy * sens, -1.53, 1.53);
-    const back = this.recoil * (1 - Math.exp(-dt * 9)); this.recoil -= back; m.pitch = clamp(m.pitch + back * 0.28, -1.53, 1.53); this.bloom *= Math.exp(-dt * 7);
-    const duck = !!(k.ShiftLeft || k.ShiftRight || k.KeyC), mv = { f: clamp((k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0) + this.tv[1], -1, 1), r: clamp((k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0) + this.tv[0], -1, 1), jump: !!k.Space, fresh: this.freshJump, duck }; this.freshJump = false;
+    const zoom = lerp(1, Math.tan(G.fov * Math.PI / 360) / Math.tan(S.fov * Math.PI / 360), this.ads), sens = 0.0022 * S.sens * zoom * (this.slow || 1); m.yaw -= I.dx * sens; m.pitch = clamp(m.pitch - I.dy * sens, -1.53, 1.53);
+    this.assist(dt); const back = this.recoil * (1 - Math.exp(-dt * 9)); this.recoil -= back; m.pitch = clamp(m.pitch + back * 0.28, -1.53, 1.53); this.bloom *= Math.exp(-dt * 7);
+    const duck = !!(k.ShiftLeft || k.ShiftRight || k.KeyC), mv = { f: clamp((k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0) + this.pad.move[1], -1, 1), r: clamp((k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0) + this.pad.move[0], -1, 1), jump: !!k.Space, fresh: this.freshJump, duck }; this.freshJump = false;
     const wantAds = I.alt && this.reloadT < 0; m.update(dt, mv, G.move * CLASSES[this.view.cls(this.me)].speed * (1 - this.ads * 0.28), this.load.perks, e => this.sound.play(e === 'land' ? 'step' : e));
     this.ads = clamp(this.ads + (wantAds ? dt : -dt) / G.ads, 0, 1);
     if (this.reloadT >= 0) { this.reloadT += dt; if (this.reloadT >= G.reload) { this.reloadT = -1; this.ammo[this.slot] = G.mag; this.sound.play('click'); this.hudGun(); } }
     this.fireCd = Math.max(this.fireCd - dt, I.fire && G.auto ? -dt : 0); if (G.spin) this.spin = clamp(this.spin + (I.fire || I.alt ? dt : -dt * 1.5) / G.spin, 0, 1);
-    if ((G.auto ? I.fire : I.firePressed) && this.reloadT < 0 && (!G.spin || this.spin >= 1)) { let n = 0; while (this.fireCd <= 0 && this.ammo[this.slot] > 0 && n++ < 4) { this.shoot(); I.firePressed = false; if (!G.auto) break; } }
+    if ((G.auto || this.touch ? I.fire || I.firePressed : I.firePressed) && this.reloadT < 0 && (!G.spin || this.spin >= 1)) { let n = 0; while (this.fireCd <= 0 && this.ammo[this.slot] > 0 && n++ < 4) { this.shoot(); I.firePressed = false; if (!G.auto) break; } }
     if (this.ammo[this.slot] <= 0 && this.reloadT < 0 && this.fireCd <= 0.02) this.reload();
     if (this.nade < this.nMax) { this.nadeT += dt; if (this.nadeT > GRENADE.recharge) { this.nadeT = 0; this.nade++; this.hudGun(); } }
     const sh = this.fx.shake; cam.position.set(m.x, m.eyeY, m.z); cam.rotation.set(m.pitch + this.recoil + (Math.random() - 0.5) * sh * 0.05, m.yaw + (Math.random() - 0.5) * sh * 0.05, (m.slide > 0 ? 0.045 : 0) + (Math.random() - 0.5) * sh * 0.04 - mv.r * 0.008, 'YXZ'); this.fov = lerp(lerp(S.fov, G.fov, smooth(this.ads)) + (m.speed > 8.5 ? Math.min(6, (m.speed - 8.5) * 1.4) : 0) * (1 - this.ads), this.fov, Math.exp(-dt * 20));
@@ -247,8 +266,8 @@ class Game {
   banner(a, b, glow, sec) { const el = $('banner'); el.firstChild.textContent = a; el.lastChild.textContent = b; el.style.setProperty('--glow', glow); el.classList.add('show'); clearTimeout(this.banT); this.banT = setTimeout(() => el.classList.remove('show'), sec * 1000); }
   feed(t) { const d = document.createElement('div'); d.textContent = t; const f = $('feed'); f.append(d); while (f.children.length > 5) f.firstChild.remove(); setTimeout(() => d.remove(), 5000); }
   hint(t) { $('hint').textContent = t; clearTimeout(this.hintT); this.hintT = setTimeout(() => { $('hint').textContent = ''; }, 2600); }
-  hudGun() { const G = this.gun, a = $('ammo'); $('gunName').textContent = G.name; a.firstChild.textContent = this.ammo[this.slot]; a.lastChild.textContent = G.mag; a.classList.toggle('low', this.ammo[this.slot] <= G.mag * 0.25); $('nades').textContent = `Grenades ${this.nade}`; }
-  hudMeta() { const m = this.view.meta; $('savedN').textContent = fmt(m.saved); $('riskN').textContent = fmt(m.pop.reduce((a, b) => a + b, 0)); $('lostN').textContent = fmt(m.lost); const w = $('wave'); w.textContent = m.surge ? `Horde ${m.wave}, ${m.st} s left` : `Next horde in ${m.st} s`; w.classList.toggle('surge', m.surge); const u = this.supply(); for (const el of [...$('strikes').children, ...$('mapstrikes').children]) { const c = POWERS[el.dataset.k].cost; el.classList.toggle('ok', u >= c); el.lastChild.textContent = u >= c ? 'Ready' : `${u} of ${c} supply`; } }
+  hudGun() { const G = this.gun, a = $('ammo'); $('gunName').textContent = G.name; a.firstChild.textContent = this.ammo[this.slot]; a.lastChild.textContent = G.mag; a.classList.toggle('low', this.ammo[this.slot] <= G.mag * 0.25); $('nades').textContent = `Grenades ${this.nade}`; this.pad.guns(); }
+  hudMeta() { const m = this.view.meta; $('savedN').textContent = fmt(m.saved); $('riskN').textContent = fmt(m.pop.reduce((a, b) => a + b, 0)); $('lostN').textContent = fmt(m.lost); const w = $('wave'); w.textContent = m.surge ? `Horde ${m.wave}, ${m.st} s left` : `Next horde in ${m.st} s`; w.classList.toggle('surge', m.surge); const u = this.supply(); this.pad.supply(u); for (const el of [...$('strikes').children, ...$('mapstrikes').children]) { const c = POWERS[el.dataset.k].cost; el.classList.toggle('ok', u >= c); el.lastChild.textContent = u >= c ? 'Ready' : `${u} of ${c} supply`; } }
   hudFrame() {
     const V = this.view, my = V.sideAt(this.mover.x, this.mover.z), box = $('pts'), focus = V.meta?.focus || []; $('frontName').textContent = V.fronts[my] ? `${SIDES[my].name} side` : 'City Hall'; if (box.children.length !== 5) box.innerHTML = '<div class="pt"><small></small><span></span><i><b></b></i></div>'.repeat(5);
     const chip = (n, label, id, txt, cls) => { const el = box.children[n], p = V.points[id]; el.className = `pt ${cls}${p && p.humans && p.zombies ? ' hot' : ''}`; el.children[0].textContent = label; el.children[0].dataset.s = n < 4 ? label[0] : ''; el.children[1].textContent = txt; el.children[2].firstChild.style.width = (p ? Math.abs(p.prog) : 100) + '%'; };
@@ -268,8 +287,8 @@ class Game {
       const p = this.powers.pos; $('airstats').textContent = A.k === 'a10' ? `Cannon ${A.ammo.gau}\nMissiles ${A.ammo.agm}\nSpeed ${Math.round(A.speed * 7.2)} km/h\nAltitude ${Math.round(p.y)} m\n${Math.max(0, Math.ceil(A.t))} s left` : A.k === 'cruise' ? `Altitude ${Math.round(p.y)} m\nSpeed ${Math.round(A.speed * 9)} km/h` : ['g25', 'g40', 'g105'].map((k, i) => `${A.sel === i ? '› ' : '  '}${['25 mm', '40 mm', '105 mm'][i]}  ${A.ammo[k]}`).join('\n') + `\n${Math.max(0, Math.ceil(A.t))} s left`; this.gfx.final.uniforms.thermal.value = U.uHeat.value = A.k === 'gunship' ? 1 : 0;
     }
     if (!air && this.state === 'play') {
-      const put = [], my = V.sideAt(this.mover.x, this.mover.z); // edge labels stack instead of landing on each other
-      if (!(this.vm.m?.scoped && this.ads > 0.85)) POINTS.forEach((q, i) => { if (!V.role[i] || (i !== defOf(my, V.fronts[my]) && i !== pushOf(my, V.fronts[my]) && !(V.role[i] === 'def' && V.points[i].prog < 80))) return; const L = this.layout.points[i]; let [x, y, ok] = scr(L.x, 5.5, L.z); if (!ok) { x = W - x; y = H; } g.font = '700 14px Rajdhani'; const tx = `${q.name} ${Math.round(Math.hypot(L.x - this.mover.x, L.z - this.mover.z))} m`, hw = g.measureText(tx).width / 2 + 10; x = clamp(x, hw, W - hw); y = clamp(y, 120, H - 230); for (const p of put) if (Math.abs(p[0] - x) < p[2] + hw && Math.abs(p[1] - y) < 42) y = p[1] - 42; put.push([x, y, hw]); const hum = V.points[i].prog > 0, c = hum ? '#4db4ff' : '#5dff3a', hot = V.points[i].humans && V.points[i].zombies && Math.sin(this.time * 9) > 0; const mid = Math.hypot(x - W / 2, y - H / 2) < 70; g.globalAlpha = mid ? 0.25 : 0.95; g.save(); g.translate(x, y); g.rotate(Math.PI / 4); g.fillStyle = 'rgba(3,9,16,.75)'; g.fillRect(-8, -8, 16, 16); g.strokeStyle = hot ? '#fff' : c; g.lineWidth = 2; g.strokeRect(-8, -8, 16, 16); g.fillStyle = c; g.fillRect(-3, -3, 6, 6); g.restore(); g.textAlign = 'center'; g.fillStyle = '#e6f2ff'; g.shadowColor = '#000'; g.shadowBlur = 4; g.fillText(tx, x, y + 27); g.shadowBlur = 0; g.globalAlpha = 1; });
+      const put = [], my = V.sideAt(this.mover.x, this.mover.z); // edge labels stack instead of landing on each other or on the touch buttons
+      if (!(this.vm.m?.scoped && this.ads > 0.85)) POINTS.forEach((q, i) => { if (!V.role[i] || (i !== defOf(my, V.fronts[my]) && i !== pushOf(my, V.fronts[my]) && !(V.role[i] === 'def' && V.points[i].prog < 80))) return; const L = this.layout.points[i]; let [x, y, ok] = scr(L.x, 5.5, L.z); if (!ok) { x = W - x; y = H; } g.font = '700 14px Rajdhani'; const tx = `${q.name} ${Math.round(Math.hypot(L.x - this.mover.x, L.z - this.mover.z))} m`, hw = g.measureText(tx).width / 2 + 10; x = clamp(x, hw, W - hw); if (this.touch) { const up = H > W; y = clamp(y, up ? 190 : 100, H - (x > W - 280 ? up ? 340 : 285 : x < 160 ? up ? 260 : 200 : up ? 340 : 120)); } else y = clamp(y, 120, H - 230); for (const p of put) if (Math.abs(p[0] - x) < p[2] + hw && Math.abs(p[1] - y) < 42) y = p[1] - 42; put.push([x, y, hw]); const hum = V.points[i].prog > 0, c = hum ? '#4db4ff' : '#5dff3a', hot = V.points[i].humans && V.points[i].zombies && Math.sin(this.time * 9) > 0; const mid = Math.hypot(x - W / 2, y - H / 2) < 70; g.globalAlpha = mid ? 0.25 : 0.95; g.save(); g.translate(x, y); g.rotate(Math.PI / 4); g.fillStyle = 'rgba(3,9,16,.75)'; g.fillRect(-8, -8, 16, 16); g.strokeStyle = hot ? '#fff' : c; g.lineWidth = 2; g.strokeRect(-8, -8, 16, 16); g.fillStyle = c; g.fillRect(-3, -3, 6, 6); g.restore(); g.textAlign = 'center'; g.fillStyle = '#e6f2ff'; g.shadowColor = '#000'; g.shadowBlur = 4; g.fillText(tx, x, y + 27); g.shadowBlur = 0; g.globalAlpha = 1; });
       const G = this.gun, a = this.ads, scoped = this.vm.m?.scoped;
       if (scoped && a > 0.85) { const r = Math.min(W, H) * 0.42; g.fillStyle = '#010204'; g.beginPath(); g.rect(0, 0, W, H); g.moveTo(W / 2 + r, H / 2); g.arc(W / 2, H / 2, r, 0, Math.PI * 2, true); g.fill(); g.strokeStyle = '#0a121b'; g.lineWidth = 10; g.beginPath(); g.arc(W / 2, H / 2, r, 0, 6.3); g.stroke(); g.strokeStyle = 'rgba(200,232,255,.85)'; g.lineWidth = 1; g.beginPath(); g.moveTo(W / 2 - r, H / 2); g.lineTo(W / 2 - 8, H / 2); g.moveTo(W / 2 + 8, H / 2); g.lineTo(W / 2 + r, H / 2); g.moveTo(W / 2, H / 2 + 8); g.lineTo(W / 2, H / 2 + r); for (let i = 1; i < 6; i++) { g.moveTo(W / 2 - 6, H / 2 + i * r / 7); g.lineTo(W / 2 + 6, H / 2 + i * r / 7); } g.stroke(); g.fillStyle = '#4db4ff'; g.fillRect(W / 2 - 1.5, H / 2 - 1.5, 3, 3); }
       else if (a < 0.6) { const sp = (G.spread * (1 + clamp(this.mover.speed / 9, 0, 1) * 0.7 + (this.mover.ground ? 0 : 0.8)) + this.bloom) * H / 2 / Math.tan(this.fov * Math.PI / 360), r = 3 + sp * 0.8; g.globalAlpha = 1 - a / 0.6; for (const [c, w] of [['rgba(0,0,0,.55)', 4], ['#eaf6ff', 2]]) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { g.moveTo(W / 2 + x * r, H / 2 + y * r); g.lineTo(W / 2 + x * (r + 8), H / 2 + y * (r + 8)); } g.stroke(); } g.globalAlpha = 1; }
@@ -288,9 +307,10 @@ class Game {
     this.warp = Math.max(0, (this.warp || 0) - dt * 0.6); if (this.state !== 'fly') F.warp.value = this.warp; F.gray.value = lerp(F.gray.value, this.state === 'dead' ? 0.8 : 0, Math.min(1, dt * 4));
     const I = this.inp; let vm = false, focus = cam.position;
     if (this.state === 'menu' || this.state === 'armory' || this.state === 'over') { const t = this.time * 0.035 + 0.6, r = 105; cam.position.set(Math.sin(t) * r, 40 + Math.sin(t * 1.7) * 6, Math.cos(t) * r); cam.up.set(0, 1, 0); cam.lookAt(0, 8, 0); this.fov = 60; focus = new THREE.Vector3(0, 0, 0); this.vm.root.visible = false; if (this.state === 'armory') { cam.position.set(0, 160, 0); cam.lookAt(60, 215, -50); } }
-    else if (this.state === 'fly') this.stepFlight(dt); else if (this.state === 'power') { if (!this.paused) this.powers.update(dt, { ...I, f: (this.keys.KeyW ? 1 : 0) - (this.keys.KeyS ? 1 : 0) + this.tv[1], r: (this.keys.KeyD ? 1 : 0) - (this.keys.KeyA ? 1 : 0) + this.tv[0], zoom: this.keys.ShiftLeft }); }
+    else if (this.state === 'fly') this.stepFlight(dt); else if (this.state === 'power') { if (!this.paused) this.powers.update(dt, { ...I, ...(this.touch ? this.pad.flight(this.powers.active?.k) : { f: (this.keys.KeyW ? 1 : 0) - (this.keys.KeyS ? 1 : 0), r: (this.keys.KeyD ? 1 : 0) - (this.keys.KeyA ? 1 : 0), p: 0, zoom: this.keys.ShiftLeft }) }); }
     else if (this.state === 'play') { if (!this.paused) this.play(dt); vm = true; }
     else if (this.state === 'dead') { this.deadT += dt; const [x, y, z] = this.deadAt; cam.position.lerp(new THREE.Vector3(x + 2.5, y + 4 + this.deadT * 1.5, z + 4), Math.min(1, dt * 2.5)); cam.lookAt(x, y + 0.5, z); this.fov = lerp(this.fov, 65, dt * 4); if (this.deadT > 2.1) this.openMap('You were killed. Pick another soldier.'); }
+    if (this.touch) { this.pad.frame(); if (this.state === 'map' && (this.recon.tap ?? -1) < 0) this.recon.select(this.suggest()); }
     I.dx = I.dy = 0; I.wheel = 0; I.num = 0; I.firePressed = I.altPressed = false; this.preview.visible = this.state === 'armory';
     if (this.state === 'armory') { this.pvSpin += dt; const p = this.preview, a = $('guntitle').getBoundingClientRect(), b = $('stats').getBoundingClientRect(), B = this.pvBox; // fit the gun between its name and its numbers
       this.gfx.vmCamera.fov = 40; const D = 2, vh = 2 * D * Math.tan(20 * Math.PI / 180), u = vh / innerHeight, top = a.bottom + 14, bot = b.top - 14, len = B.max.z - B.min.z, tall = B.max.y - B.min.y;

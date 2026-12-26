@@ -27,7 +27,19 @@ and open http://localhost:8080.
 | M or Tab | Recon map, pick a blue dot to become that soldier |
 | 3, 4, 5 | Fly a cruise missile, A-10 or AC-130 (costs supply, earned by kills) |
 
-Phones and tablets get on-screen controls.
+On a phone or tablet, hold it sideways if you can:
+
+| Touch | Does |
+| --- | --- |
+| Left thumb, anywhere on the left | Move |
+| Right thumb, anywhere else, even on a button | Look |
+| Aim | Tap to look through the sight, tap again to lower it |
+| Fire, Jump, Slide, Reload, Bomb | What they say |
+| The two gun buttons | Swap gun |
+| The radar | Recon map: tap a blue dot, then Drop in |
+| Strikes | Pick a cruise missile, A-10 or AC-130 |
+
+Settings has look speed, aim assist, button size, and a hold-to-aim option. On an iPhone, Share then Add to Home Screen plays it full screen.
 
 ## How a mission works
 
@@ -48,6 +60,7 @@ Most of the game is data in [`src/shared/config.js`](src/shared/config.js). Chan
 | Textures and pixel size | `src/client/textures.js` |
 | Zombie and squad behavior, spawning, win and loss | `src/shared/sim.js` |
 | Recon map | `src/client/recon.js` |
+| Phone controls | `src/client/touch.js`, the `#touch` part of `index.html`, and the touch part of `css/style.css` |
 | Sounds | `src/client/audio.js` |
 
 A new gun needs an entry in `WEAPONS`, a model in `MODELS`, and its name in the `guns` list of a class.
