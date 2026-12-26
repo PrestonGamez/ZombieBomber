@@ -26,6 +26,12 @@ const ease = t => 1 - Math.pow(1 - t, 4), smooth = t => t * t * (3 - 2 * t);
 
 const PICK = (slot, k, name, d, on) => `<button class="pick ${on ? 'on' : ''}" data-s="${slot}" data-k="${k}">${name}<span>${d}</span></button>`;
 
+// How far along a ray it passes within r of the line from a to b. Infinity if it never does.
+function rodHit(o, d, a, b, r) {
+  const bx = b.x - a.x, by = b.y - a.y, bz = b.z - a.z, wx = o.x - a.x, wy = o.y - a.y, wz = o.z - a.z, k = d.x * bx + d.y * by + d.z * bz, c = bx * bx + by * by + bz * bz, dd = d.x * wx + d.y * wy + d.z * wz, ee = bx * wx + by * wy + bz * wz, den = c - k * k;
+  const u = clamp(den > 1e-4 ? (ee - k * dd) / den : 0, 0, 1), t = Math.max(0, k * u - dd); return Math.hypot(wx + d.x * t - bx * u, wy + d.y * t - by * u, wz + d.z * t - bz * u) < r ? t : Infinity;
+}
+
 class Game {
   constructor() {
     this.set = { sens: 1, fov: 90, vol: 0.7, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'medium', name: '', diff: 'normal', aimHold: 0, assist: 1, size: 1, ...store.get('settings', {}) }; if (params.get('q')) this.set.quality = params.get('q');
@@ -214,11 +220,10 @@ class Game {
     for (const e of this.view.zombies.values()) {
       if (e.slot < 0 || e.dead) continue; const H = this.actors.z, s = ZTYPES[e.type].scale, cx = e.x - o.x, cy = e.y + 0.95 * s - o.y, cz = e.z - o.z, t = cx * d.x + cy * d.y + cz * d.z; if (t < -1 || t > max + 1) continue; const r = 1.35 * s; if (cx * cx + cy * cy + cz * cz - t * t > r * r) continue;
       H.read(e.slot, BONE.head, M); v.set(0, 0.17, 0).applyMatrix4(M); const hx = v.x - o.x, hy = v.y - o.y, hz = v.z - o.z, ht = hx * d.x + hy * d.y + hz * d.z, hd = hx * hx + hy * hy + hz * hz - ht * ht, hr = 0.165 * s; if (ht > 0 && hd < hr * hr && ht < max) { out.push({ e, t: ht - Math.sqrt(hr * hr - hd), head: true }); continue; }
-      H.read(e.slot, BONE.chest, M); v.set(0, 0.3, 0).applyMatrix4(M); // capsule from feet to chest
-      const ax = e.x, ay = e.y + 0.1, az = e.z, bx = v.x - ax, by = v.y - ay, bz = v.z - az, wx = o.x - ax, wy = o.y - ay, wz = o.z - az, b = d.x * bx + d.y * by + d.z * bz, c = bx * bx + by * by + bz * bz, dd = d.x * wx + d.y * wy + d.z * wz, ee = bx * wx + by * wy + bz * wz, den = c - b * b, u = clamp(den > 1e-4 ? (ee - b * dd) / den : 0, 0, 1), tt = Math.max(0, b * u - dd), px = wx + d.x * tt - bx * u, py = wy + d.y * tt - by * u, pz = wz + d.z * tt - bz * u, br = 0.27 * s * (e.type === 2 ? 1.35 : 1);
-      if (px * px + py * py + pz * pz < br * br && tt < max) out.push({ e, t: Math.max(0.05, tt - br * 0.7), head: false });
+      const w = this.tmpW ||= new THREE.Vector3(), br = 0.27 * s * (e.type === 2 ? 1.35 : 1); H.read(e.slot, BONE.chest, M); v.set(0, 0.3, 0).applyMatrix4(M); H.read(e.slot, BONE.hips, M); w.setFromMatrixPosition(M); // feet to hips, then hips to shoulders, so hunched ones are hit where you see them
+      const t2 = Math.min(rodHit(o, d, w, v, br), rodHit(o, d, { x: e.x, y: e.y + 0.1, z: e.z }, w, br)); if (t2 < max) out.push({ e, t: Math.max(0.05, t2 - br * 0.7), head: false });
     }
-    return out.sort((a, b2) => a.t - b2.t);
+    return out.sort((a, b) => a.t - b.t);
   }
   shoot() {
     const G = this.gun, m = this.mover; this.ammo[this.slot]--; this.fireCd += 60 / G.rpm; const o = { x: m.x, y: m.eyeY, z: m.z }, moving = clamp(m.speed / 9, 0, 1), sp = lerp(G.spread * (1 + moving * 0.7 + (m.ground ? 0 : 0.8)) + this.bloom, G.adsSpread * (1 + moving * 0.35) + this.bloom * 0.15, smooth(this.ads)) * (this.keys.ShiftLeft || this.keys.KeyC ? 0.8 : 1);
@@ -270,7 +275,7 @@ class Game {
       case 'throw': if (e.p !== my && Array.isArray(e.a) && Array.isArray(e.v)) this.gear.toss(e.k, e.a, e.v, false); break;
       case 'place': this.gear.place(e); break;
       case 'gone': this.gear.gone(e.id); break;
-      case 'boom': this.fx.explosion(e.x, e.y, e.z, e.r, e.k, this.gfx.camera.position); if (e.k === 'stun') S.play('stun', e.x, e.z); else if (e.k === 'thermite') { this.rag.blast(e.x, e.y, e.z, e.r, 6); S.play('sizzle', e.x, e.z); } else if (e.r > 3) { this.rag.blast(e.x, e.y, e.z, e.r * 1.2, 9 + e.r); S.play('boom', e.x, e.z, { r: e.r }); } else if (Math.random() < 0.35) S.play('thump', e.x, e.z); break;
+      case 'boom': this.powers.spent(e); this.fx.explosion(e.x, e.y, e.z, e.r, e.k, this.gfx.camera.position); if (e.k === 'stun') S.play('stun', e.x, e.z); else if (e.k === 'thermite') { this.rag.blast(e.x, e.y, e.z, e.r, 6); S.play('sizzle', e.x, e.z); } else if (e.r > 3) { this.rag.blast(e.x, e.y, e.z, e.r * 1.2, 9 + e.r); S.play('boom', e.x, e.z, { r: e.r }); } else if (Math.random() < 0.35) S.play('thump', e.x, e.z); break;
       case 'hurt': this.hurtT = Math.min(1, this.hurtT + 0.35 + e.d / 60); this.fx.shake = Math.min(1, this.fx.shake + 0.3); this.dirs.push({ x: e.x, z: e.z, t: 1 }); S.play('hurt'); this.hp = e.hp; break;
       case 'mut': if (Z) { Z.morph = 1; Z.type = e.k; Z.evo = true; } this.fx.mutate(e.x, e.y, e.z); S.play('mutate', e.x, e.z); break;
       case 'strain': setTimeout(() => this.banner(`New strain: ${ZTYPES[e.k].name}`, ZTYPES[e.k].tip, '#3dff1e', 3.6), 3800 * (this.strainQ = ((this.strainQ || 0) + 1) % 3 + 1)); break;

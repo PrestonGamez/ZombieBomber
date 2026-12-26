@@ -74,7 +74,7 @@ export class Touch {
   }
   guns() {
     const g = this.g, P = g.gear; g.guns.forEach((G, i) => { const b = $('tguns').children[i], n = i === 2 ? P.heavy.loaded + P.heavy.n : g.ammo[i]; b.classList.toggle('on', i === g.slot); b.classList.toggle('low', i === 2 ? !n : n <= G.mag * 0.25); b.children[0].textContent = G.name; b.children[1].textContent = n || (i === 2 ? `${P.wait(P.heavy)} s` : 0); });
-    for (const [id, t, name, p] of [['tnade', 'nade', GEAR_LABEL[g.load.gear.nade], P.nade], ['tgadget', 'gadget', GEAR_LABEL[g.load.gear.gadget], P.gadget]]) { const b = $(id); this.label[t] = name; if (!this.air) b.firstElementChild.textContent = name; b.lastElementChild.textContent = p.n || `${P.wait(p)} s`; b.classList.toggle('none', !p.n); }
+    for (const [id, t, name, p] of [['tnade', 'nade', GEAR_LABEL[g.load.gear.nade], P.nade], ['tgadget', 'gadget', GEAR_LABEL[g.load.gear.gadget], P.gadget]]) { const b = $(id); this.label[t] = name; if (!this.air) { b.firstElementChild.textContent = name; b.hidden = false; } b.lastElementChild.textContent = p.n || `${P.wait(p)} s`; b.classList.toggle('none', !p.n); }
     this.label.blow = P.wired ? 'Blow' : ''; if (!this.air) $('tblow').hidden = !P.wired;
   }
   supply(u) { let any = false; for (const el of this.tray.children) { const c = POWERS[el.dataset.k].cost, ok = u >= c; any ||= ok; el.classList.toggle('ok', ok); el.lastChild.textContent = ok ? 'Ready' : `${u} of ${c} supply`; } $('tstrikes').classList.toggle('ok', any); }

@@ -35,6 +35,9 @@ export class Powers {
   drop(id) { const c = this.crafts.get(id); if (c) { this.g.gfx.scene.remove(c.mesh); this.crafts.delete(id); } }
   remote(id, k, a) { if (!POWERS[k] || !Array.isArray(a)) return; const c = this.craft(id, k); c.to = a; c.seen = this.g.time; if (!c.init) { c.init = true; c.mesh.position.set(a[0], a[1], a[2]); this.g.sound.play(k === 'drone' ? 'buzz' : 'flyby', a[0], a[2]); } }
 
+  // Someone else's missile or drone just went off: it is gone.
+  spent(e) { const k = { cruise: 'cruise', dram: 'drone' }[e.k]; if (k) for (const [id, c] of this.crafts) if (id !== 'me' && c.k === k && c.to && Math.hypot(c.to[0] - e.x, c.to[2] - e.z) < 25) this.drop(id); }
+
   begin(k, sx, sz, yaw = 0) {
     if (!POWERS[k]) return; const P = POWERS[k], back = d => [sx + Math.sin(yaw) * d, sz + Math.cos(yaw) * d];
     this.active = { k, t: P.time, ammo: { ...P.ammo }, cool: {}, queue: [], sendT: 0, airT: 0, gun: 0, trauma: 0, speed: k === 'a10' ? 58 : 46, ending: 0 };
@@ -57,7 +60,7 @@ export class Powers {
     if (A.k === 'gunship') this.flyGunship(dt, inp, A, cam, S); else if (A.k === 'drone') this.flyDrone(dt, inp, A, cam, S); else this.flyWing(dt, inp, A, cam, S);
     if (!this.active) return;
     A.sendT -= dt; if (A.sendT <= 0) { A.sendT = 0.1; this.flush(); }
-    A.airT -= dt; if (A.airT <= 0) { A.airT = 0.066; this.g.send({ t: 'air', a: [+this.pos.x.toFixed(1), +this.pos.y.toFixed(1), +this.pos.z.toFixed(1), +this.yaw.toFixed(2), +this.pitch.toFixed(2), +(this.roll || 0).toFixed(2)] }); }
+    A.airT -= dt; if (A.airT <= 0 && !A.ending) { A.airT = 0.066; this.g.send({ t: 'air', a: [+this.pos.x.toFixed(1), +this.pos.y.toFixed(1), +this.pos.z.toFixed(1), +this.yaw.toFixed(2), +this.pitch.toFixed(2), +(this.roll || 0).toFixed(2)] }); }
     if (A.t <= 0 && !A.ending) { if (A.k === 'drone') A.leave = true; else this.end(); }
   }
 
