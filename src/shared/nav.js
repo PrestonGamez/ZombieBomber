@@ -1,5 +1,7 @@
 // 1 m navigation grid with cached flow fields (one per destination, the city never changes).
-const X0 = -98, Z0 = -240, W = 196, H = 480;
+import { BOUND_X, BOUND_Z } from './layout.js';
+
+const X0 = -Math.ceil(BOUND_X) - 1, Z0 = -Math.ceil(BOUND_Z) - 1, W = -X0 * 2, H = -Z0 * 2;
 const N8 = [[1, 0, 5], [-1, 0, 5], [0, 1, 5], [0, -1, 5], [1, 1, 7], [-1, 1, 7], [1, -1, 7], [-1, -1, 7]];
 
 export class Nav {

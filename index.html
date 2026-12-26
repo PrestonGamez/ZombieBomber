@@ -7,6 +7,11 @@
 <meta name="description" content="Co-op first person zombie city defense. Hold the line, fly the strikes, save the city.">
 <meta name="theme-color" content="#04070b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2304070b'/%3E%3Cpath d='M16 2v28M2 16h28' stroke='%234db4ff' stroke-width='1.5'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%235dff3a'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="css/style.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.min.js" } }</script>
 <link rel="modulepreload" href="vendor/three.min.js">
@@ -27,16 +32,22 @@
   <div id="hint"></div>
 </div>
 
-<div id="maphead" hidden><h2>Recon</h2><p id="mapmsg"></p><div id="mapstrikes"></div><button id="mapback" class="ghost">Back to your soldier</button></div>
+<div id="maphead" hidden><h2>Recon</h2><p id="mapmsg"></p><div id="mapstrikes"></div><button id="mapback" class="ghost">Back to your soldier</button><button id="mapdrop" class="big" hidden></button></div>
 <div id="air" hidden><div id="airname"></div><div id="airstats"></div><div id="airhelp"></div></div>
 
 <div id="touch" hidden>
   <div id="stick"><i></i></div>
-  <button data-t="fire">Fire</button><button data-t="aim">Aim</button><button data-t="jump">Jump</button><button data-t="duck">Slide</button><button data-t="reload">Reload</button><button data-t="nade">Bomb</button><button data-t="swap">Swap</button><button data-t="map">Map</button>
+  <button data-t="map" aria-label="Recon map"><span>Map</span></button>
+  <div id="tpad">
+    <button data-t="fire"><span>Fire</span></button><button data-t="aim" id="taim"><span>Aim</span></button><button data-t="jump"><span>Jump</span></button><button data-t="duck" id="tduck"><span>Slide</span></button><button data-t="reload"><span>Reload</span></button><button data-t="nade" id="tnade"><span>Bomb</span><b></b></button>
+  </div>
+  <div id="tguns"><button data-t="gun" data-n="0"><span></span><b></b></button><button data-t="gun" data-n="1"><span></span><b></b></button></div>
+  <button data-t="strikes" id="tstrikes">Strikes</button><button data-t="pause" id="tpause" aria-label="Pause"><i></i><i></i></button>
+  <div id="tray" hidden></div>
 </div>
 
 <section id="menu" class="screen">
-  <div class="brand"><h1>ZombieBomber</h1><p>Five districts. Ninety-six thousand people. One long night.</p></div>
+  <div class="brand"><h1>ZombieBomber</h1><p>Surrounded on every side. Ninety-six thousand people. One long night.</p></div>
   <div class="col">
     <label class="field"><span>Your name</span><input id="name" maxlength="16" autocomplete="off" spellcheck="false"></label>
     <button id="solo" class="big">Play solo</button>
@@ -44,6 +55,7 @@
     <form id="joinform"><input id="code" maxlength="5" placeholder="Code" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Game code"><button class="big">Join</button></form>
     <p id="menumsg" role="status"></p>
     <button id="opts" class="ghost">Settings</button>
+    <p id="fulltip" hidden>For full screen, tap Share, then Add to Home Screen.</p>
   </div>
 </section>
 
@@ -59,9 +71,12 @@
   <div class="panel"><h2 id="pausetitle">Paused</h2>
     <button id="resume" class="big">Resume</button>
     <div id="settings">
-      <label><span>Mouse speed</span><input type="range" id="sens" min="0.2" max="3" step="0.05"></label>
+      <label><span id="senslabel">Mouse speed</span><input type="range" id="sens" min="0.2" max="3" step="0.05"></label>
       <label><span>Field of view</span><input type="range" id="fov" min="65" max="110" step="1"></label>
       <label><span>Volume</span><input type="range" id="vol" min="0" max="1" step="0.05"></label>
+      <label class="phone"><span>Aim button</span><select id="aimHold"><option value="0">Tap to aim, tap to stop</option><option value="1">Hold to aim</option></select></label>
+      <label class="phone"><span>Aim assist</span><select id="assist"><option value="1">On</option><option value="0">Off</option></select></label>
+      <label class="phone"><span>Button size</span><input type="range" id="size" min="0.8" max="1.3" step="0.05"></label>
       <label><span>Graphics</span><select id="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
     </div>
     <dl id="keys"><dt>W A S D</dt><dd>Move</dd><dt>Space</dt><dd>Jump</dd><dt>Shift or C</dt><dd>Crouch, slide at speed</dd><dt>M or Tab</dt><dd>Recon map</dd><dt>3 4 5</dt><dd>Fly a strike</dd><dt>G</dt><dd>Grenade</dd><dt>Q or 1 2</dt><dd>Swap gun</dd><dt>R</dt><dd>Reload</dd></dl>

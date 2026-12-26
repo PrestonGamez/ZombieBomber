@@ -1,18 +1,19 @@
 // Deterministic city layout. Pure data, so the worker sim and every client build the same city.
-// +z is south (safe side), -z is north (the hive).
-import { mulberry32, POINTS } from './config.js';
+// 7 by 7 blocks around City Hall. North is -z, east is +x.
+import { mulberry32, POINTS, SIDES, CENTER, PX, PZ } from './config.js';
 
-export const COLS = 4, ROWS = 11, PX = 45, PZ = 42, STREET = 14;
+export { PX, PZ };
+export const COLS = 7, ROWS = 7, STREET = 14;
 export const HX = (PX - STREET) / 2, HZ = (PZ - STREET) / 2; // block half extents
-export const BOUND_X = 97, BOUND_Z = 238;
+export const EDGE_X = COLS / 2 * PX, EDGE_Z = ROWS / 2 * PZ; // center line of the outermost street
+export const BOUND_X = EDGE_X + 7, BOUND_Z = EDGE_Z + 7;
 export const CURB = 0.15;
-export const colX = c => -67.5 + PX * c;
-export const rowZ = r => -210 + PZ * r;
-export const lineRow = l => l * 2 + 1;
+export const colX = c => (c - (COLS - 1) / 2) * PX;
+export const rowZ = r => (r - (ROWS - 1) / 2) * PZ;
 
 export function groundH(x, z) {
-  if (Math.abs(x) > 83 || Math.abs(z) > 224) return 0;
-  const fx = ((x + 90) % PX + PX) % PX, fz = ((z + 231) % PZ + PZ) % PZ;
+  if (Math.abs(x) > EDGE_X - 7 || Math.abs(z) > EDGE_Z - 7) return 0;
+  const fx = (x + EDGE_X) % PX, fz = (z + EDGE_Z) % PZ;
   return fx > 7 && fx < PX - 7 && fz > 7 && fz < PZ - 7 ? CURB : 0;
 }
 
@@ -186,6 +187,27 @@ export function buildLayout(seed = 7) {
       for (const s of [-1, 1]) { sandbags(cx + s * 5.5, cz - 7.5, true, 4.8); sandbags(cx + s * 10, cz - 2, false); box(cx + s * 13.5, CURB, cz - 11, 0.18, 8, 0.18, C.steel, { s: false }); box(cx + s * 13.5 + 1.15, 6.6, cz - 11, 2.2, 1.3, 0.06, s < 0 ? C.blue : C.red, { s: false }); out.trees.push({ x: cx + s * 13.5, z: cz - 3, s: 1.1 }); floodlight(cx + s * 9, cz - 12); }
       crate(cx - 2, cz - 3); crate(cx + 2.6, cz - 2.2); crate(cx + 2.6, cz - 2.2, 1.3, 0.9);
     },
+    cemetery(cx, cz) {
+      for (let i = -3; i <= 3; i++) for (const b of [-10.5, -7, 6, 9.5]) { if (rnd() < 0.18) continue; const x = cx + i * 3.7 + rr(-0.4, 0.4), h = rr(0.8, 1.3); box(x, CURB, cz + b, 0.95, h, 0.24, pick([0x7c7f80, 0x6a6e70, 0x8b8c88]), rnd() < 0.3 ? { rz: rr(-0.2, 0.2), s: false } : { s: false }); box(x, CURB, cz + b + 1, 1.2, 0.1, 1.7, 0x3a3128, { s: false }); }
+      box(cx - 9, CURB, cz - 1, 6, 3.4, 5, 0x83857f); box(cx - 9, 3.55, cz - 1, 6.8, 0.4, 5.8, 0x6c6f6a, { s: false }); box(cx - 9, 3.95, cz - 1, 4, 0.7, 4, 0x6c6f6a, { s: false }); box(cx - 5.95, 0.2, cz - 1, 0.1, 2.4, 1.6, 0x40ff20, { m: 'e', i: 1.4, s: false });
+      for (const [a, b, s] of [[4, 0, 1.9], [8, 2, 1.3], [1, 3, 1.1], [10.5, -2, 1.6]]) { out.props.push({ k: 'egg', x: cx + a, y: 0, z: cz + b, r: s, c: 0x24401e }); solid(cx + a, 0, cz + b, s * 1.3, s * 1.5, s * 1.3); }
+      for (const [a, b] of [[-13, 11], [13, -11], [13, 11.5]]) out.trees.push({ x: cx + a, z: cz + b, s: 1.15 });
+      for (const a of [-1, 1]) for (let i = -3; i <= 3; i++) if (Math.abs(i) > 0) box(cx + i * 4.2, CURB, cz + a * 13.4, 3.4, 1, 0.1, C.black);
+    },
+    tunnel(cx, cz) {
+      box(cx - 11, 0, cz - 8.6, 8, 6.4, 1.6, C.concrete); box(cx - 11, 0, cz + 8.6, 8, 6.4, 1.6, C.concrete); box(cx - 11, 6.4, cz, 8, 1.7, 18.8, C.concrete, { s: false }); solid(cx - 11, 6.4, cz, 8, 1.7, 18.8);
+      box(cx - 14.6, 0, cz, 0.6, 6.4, 15.6, 0x050708); box(cx - 11, 0, cz, 0.7, 6.4, 0.7, C.dark); box(cx - 6.95, 6.7, cz, 0.12, 0.9, 9, 0x2f6fae, { s: false }); box(cx - 6.86, 7, cz, 0.05, 0.3, 7, 0xeaf4ff, { m: 'e', i: 1.6, s: false });
+      for (const b of [-5, 5]) for (let i = 0; i < 3; i++) box(cx - 13.4 + i * 2.4, 6.2, cz + b, 1.2, 0.1, 0.4, 0x50ff30, { m: 'e', i: 3, s: false });
+      car(cx - 1, cz - 5, true, 'car', { burnt: true }); car(cx + 6, cz - 7.5, true, 'truck'); car(cx + 4, cz + 6.5, true, 'car'); car(cx + 11, cz + 1.5, false, 'car', { burnt: true });
+      for (const [a, b, s] of [[-6, 4.5, 1.7], [-3.5, 8, 1.2], [1.5, 1.5, 1.5], [-7, -3.5, 1.1]]) { out.props.push({ k: 'egg', x: cx + a, y: 0, z: cz + b, r: s, c: 0x24401e }); solid(cx + a, 0, cz + b, s * 1.3, s * 1.5, s * 1.3); }
+      jersey(cx + 9, cz + 11, true); jersey(cx + 13, cz - 11, true);
+    },
+    depot(cx, cz) {
+      for (const [a, b, k] of [[-10, -8, 0xc79a2b], [10, 8.5, 0xc79a2b], [10, -8, 0x2c4f86]]) car(cx + a, cz + b, true, 'bus', { c: k });
+      for (const a of [-5.4, 5.4]) for (const b of [-2.6, 2.6]) box(cx + a, CURB, cz + b, 0.26, 3.5, 0.26, C.steel); box(cx, 3.65, cz, 13, 0.25, 7, 0x2f3a46, { s: false }); box(cx, 3.35, cz, 11, 0.1, 0.3, 0xbfe4ff, { m: 'e', i: 4, s: false });
+      box(cx + 14.2, CURB, cz, 0.5, 4.4, 3, C.dark); box(cx + 13.9, 2.6, cz, 0.1, 1.7, 2.6, 0x3aa0ff, { m: 'e', i: 1.8, s: false }); box(cx - 11, CURB, cz + 8.5, 6.5, 3.2, 6, C.brick); box(cx - 11, 3.35, cz + 8.5, 7, 0.3, 6.5, C.dark);
+      for (const a of [-3, 3]) box(cx + a, CURB, cz, 2.6, 0.5, 0.6, C.wood); sandbags(cx - 1, cz - 9.5, true, 4.8); sandbags(cx - 13, cz - 1, false, 4.8); crate(cx - 9, cz + 2); crate(cx - 7.6, cz + 2.4, 0, 1); barrelFire(cx + 1.5, cz + 10);
+    },
     tower(cx, cz) {
       for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { box(cx + a * 3, CURB, cz + 4 + b * 3, 1.4, 1, 1.4, C.concrete); }
       out.props.push({ k: 'lattice', x: cx, y: 1, z: cz + 4, w: 6, h: 44, c: 0xb23a28 });
@@ -195,39 +217,42 @@ export function buildLayout(seed = 7) {
     },
   };
 
-  const pointAt = {};
-  POINTS.forEach((p, i) => { pointAt[lineRow(p.line) + ',' + p.col] = i; });
-  const postAt = {}; // overwatch rooftops sit in the block beside each point
-  POINTS.forEach((p, i) => { const q = p.col % 2 ? p.col - 1 : p.col + 1; postAt[lineRow(p.line) + ',' + q] = [i, p.col > q ? 1 : -1]; });
+  const at = {}, postAt = {}; // overwatch rooftops sit in a block beside each point, going round clockwise
+  POINTS.forEach((p, i) => {
+    at[p.r + ',' + p.c] = i; if (i === CENTER) return;
+    const S = SIDES[p.side], pr = p.r - S.x, pc = p.c + S.z;
+    postAt[pr + ',' + pc] = [i, S, Math.sign(p.c - pc), Math.sign(p.r - pr)];
+  });
 
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
-    const cx = colX(c), cz = rowZ(r), key = r + ',' + c;
+    const cx = colX(c), cz = rowZ(r), key = r + ',' + c, ring = Math.max(Math.abs(r - 3), Math.abs(c - 3));
     const x0 = cx - HX, x1 = cx + HX, z0 = cz - HZ, z1 = cz + HZ;
-    if (key in pointAt) {
-      const i = pointAt[key];
+    if (key in at) {
+      const i = at[key];
       out.points[i] = { id: i, x: cx, z: cz };
       themes[POINTS[i].theme](cx, cz);
     } else if (key in postAt) {
-      const [i, side] = postAt[key];
-      const px0 = side > 0 ? x1 - 13 : x0, px1 = side > 0 ? x1 : x0 + 13;
-      building(px0, z0, px1, z1, 10.5, { post: true });
-      const mx = (px0 + px1) / 2;
-      sandbags(mx, z0 + 2.2, true, 5, 10.5); crate(mx - 4, cz + 3, 10.5, 1.2, C.olive); crate(mx - 2.7, cz + 3.4, 10.5, 0.9, C.olive); box(mx + 3.5, 10.5, cz + 6, 3, 2.6, 3, C.concrete);
-      out.posts[i] = { x: mx, y: 10.5, z: z0 + 3.4 };
-      if (side > 0) building(x0, z0, x1 - 16.5, z1, rr(16, 30)); else building(x0 + 16.5, z0, x1, z1, rr(16, 30));
-    } else if (r === 0) {
-      for (let i = 0; i < 5; i++) { const w = rr(3, 7), d = rr(3, 7), h = rr(1.2, 7), x = rr(x0 + 4, x1 - 4), z = rr(z0 + 4, z1 - 4); box(x, 0, z, w, h, d, pick([C.concrete, C.brick, C.dark])); box(x + 1, h, z, w * 0.4, rr(0.5, 2), d * 0.5, C.concrete, { s: false }); }
-      out.props.push({ k: 'egg', x: cx, y: 0, z: cz, r: 3.2, c: 0x1c3a1a }); solid(cx, 0, cz, 4, 4, 4);
+      const [i, S, tx, tz] = postAt[key]; // S faces outward, tx and tz point at the objective
+      const px0 = tx > 0 ? x1 - 13 : x0, px1 = tx < 0 ? x0 + 13 : x1, pz0 = tz > 0 ? z1 - 12 : z0, pz1 = tz < 0 ? z0 + 12 : z1;
+      building(px0, pz0, px1, pz1, 10.5, { post: true });
+      const mx = (px0 + px1) / 2, mz = (pz0 + pz1) / 2, hx = (px1 - px0) / 2, hz = (pz1 - pz0) / 2;
+      sandbags(mx + S.x * (hx - 2.2), mz + S.z * (hz - 2.2), S.z !== 0, 5, 10.5);
+      out.posts[i] = { x: mx + S.x * (hx - 3.4), y: 10.5, z: mz + S.z * (hz - 3.4) };
+      const bx = mx - S.x * (hx - 3), bz = mz - S.z * (hz - 3); box(bx + S.z * 3, 10.5, bz + S.x * 3, 3, 2.6, 3, C.concrete); crate(bx - S.z * 3, bz - S.x * 3, 10.5, 1.2, C.olive); crate(bx - S.z * 1.6, bz - S.x * 1.6, 10.5, 0.9, C.olive);
+      // the rest of the block: a helipad beside City Hall, otherwise another building
+      const q = tx > 0 ? [x0, z0, x1 - 16.5, z1] : tx < 0 ? [x0 + 16.5, z0, x1, z1] : tz > 0 ? [x0, z0, x1, z1 - 15.5] : [x0, z0 + 15.5, x1, z1];
+      if (ring === 1 && S.x) {
+        const hx2 = (q[0] + q[2]) / 2, hz2 = (q[1] + q[3]) / 2, R = 6;
+        cyl(hx2, CURB, hz2, R, 0.12, 0x3c4046, { s: false, seg: 32 }); for (const s of [-1.5, 1.5]) box(hx2 + s, 0.28, hz2, 0.6, 0.02, 4.4, 0xe8e8e8, { s: false }); box(hx2, 0.28, hz2, 2.6, 0.02, 0.6, 0xe8e8e8, { s: false });
+        for (let k = 0; k < 10; k++) { const a = k / 10 * 6.283; box(hx2 + Math.cos(a) * 5.7, 0.27, hz2 + Math.sin(a) * 5.7, 0.25, 0.12, 0.25, 0x40a0ff, { m: 'e', i: 6, s: false }); }
+        out.props.push({ k: 'heli', x: hx2, y: 0.28, z: hz2, c: 0x4a5540 }); solid(hx2, 0, hz2, 2.6, 2.8, 7); tent(hx2 + 11, hz2, C.olive); container(hx2 - 11.5, hz2, false, C.olive);
+      } else building(...q, rr(16, 26));
+    } else if (ring === 3 && rnd() < 0.5) { // the outskirts are half rubble
+      for (let i = 0; i < 6; i++) { const w = rr(3, 7), d = rr(3, 7), h = rr(1.2, 7), x = rr(x0 + 4, x1 - 4), z = rr(z0 + 4, z1 - 4); box(x, 0, z, w, h, d, pick([C.concrete, C.brick, C.dark])); box(x + 1, h, z, w * 0.4, rr(0.5, 2), d * 0.5, C.concrete, { s: false }); }
+      if (rnd() < 0.6) { out.props.push({ k: 'egg', x: cx, y: 0, z: cz, r: 2.6, c: 0x1c3a1a }); solid(cx, 0, cz, 3.4, 3.6, 3.4); }
       if (rnd() < 0.7) out.fires.push({ x: x0 + 1, y: 0.3, z: z1 - 1, s: 1.6 });
-    } else if (r === ROWS - 1) {
-      if (c === 1 || c === 2) {
-        cyl(cx, CURB, cz, 8, 0.12, 0x3c4046, { s: false, seg: 32 }); for (const s of [-1.7, 1.7]) box(cx + s, 0.28, cz, 0.7, 0.02, 5, 0xe8e8e8, { s: false }); box(cx, 0.28, cz, 3, 0.02, 0.7, 0xe8e8e8, { s: false });
-        for (let k = 0; k < 10; k++) { const a = k / 10 * 6.283; box(cx + Math.cos(a) * 7.6, 0.27, cz + Math.sin(a) * 7.6, 0.25, 0.12, 0.25, 0x40ff80, { m: 'e', i: 6, s: false }); }
-        out.props.push({ k: 'heli', x: cx, y: 0.28, z: cz, c: 0x4a5540 }); solid(cx, 0, cz, 2.6, 2.8, 7);
-      } else { tent(cx - 8, cz - 6, C.olive); tent(cx, cz - 6, C.olive); tent(cx + 8, cz - 6, C.olive); container(cx - 8, cz + 8, true, C.olive); container(cx + 6, cz + 9, true, C.sand); car(cx + 12, cz + 2, false, 'truck', { c: 0x4a5540 }); }
-      for (const s of [-13.5, 13.5]) floodlight(cx + s, cz - 12);
     } else {
-      const tall = c === 0 || c === 3 ? 6 : 0, g = 3.6, pat = (rnd() * 4) | 0, H = () => rr(10, 24) + tall;
+      const tall = [0, 7, 3, 0][ring], g = 3.6, pat = (rnd() * 4) | 0, H = () => rr(10, 22) + tall;
       if (pat === 0) { const m = cx + rr(-3, 3); building(x0, z0, m - g / 2, z1, H()); building(m + g / 2, z0, x1, z1, H()); }
       else if (pat === 1) { const m = cz + rr(-2, 2); building(x0, z0, x1, m - g / 2, H()); building(x0, m + g / 2, x1, z1, H()); }
       else if (pat === 2) { building(x0, z0, cx - g / 2, cz - g / 2, H()); building(cx + g / 2, z0, x1, cz - g / 2, H()); building(x0, cz + g / 2, cx - g / 2, z1, H()); building(cx + g / 2, cz + g / 2, x1, z1, H()); }
@@ -235,28 +260,27 @@ export function buildLayout(seed = 7) {
     }
   }
 
-  // Street dressing: lamps, wrecks, barricades.
+  // Street dressing: lamps, wrecks, and barricades that ring the city two deep.
   for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLS; c++) {
-    const ix = -90 + PX * c, iz = -231 + PZ * r; // intersections
-    for (const [a, b] of [[1, 1], [-1, -1]]) {
-      const x = ix + a * 7.8, z = iz + b * 7.8;
-      if (Math.abs(x) < 90 && Math.abs(z) < 230) out.lamps.push({ x, z, dir: a, on: rnd() < 0.72 }), solid(x, 0, z, 0.3, 5, 0.3);
+    const ix = c * PX - EDGE_X, iz = r * PZ - EDGE_Z, a = Math.abs(c - COLS / 2), b = Math.abs(r - ROWS / 2); // intersections
+    for (const k of [1, -1]) {
+      const x = ix + k * 7.8, z = iz + k * 7.8;
+      if (Math.abs(x) < EDGE_X && Math.abs(z) < EDGE_Z) out.lamps.push({ x, z, dir: k, on: rnd() < 0.72 }), solid(x, 0, z, 0.3, 5, 0.3);
     }
     if (r < ROWS) { // the street running south from this intersection
-      const n = rnd() < 0.75 ? 1 + (rnd() * 2 | 0) : 0;
-      for (let i = 0; i < n; i++) {
-        const z = iz + 11 + (i + 0.5) * (20 / n) + rr(-2, 2), side = rnd() < 0.5 ? -1 : 1, k = rnd();
-        if (r % 2 === 0 && k < 0.18) car(ix + side * 2, z, false, 'bus', { burnt: rnd() < 0.35 });
-        else car(ix + side * rr(3.6, 4.8), z, false, 'car', { burnt: rnd() < 0.2 });
-      }
-      if (r % 2 === 0 && r > 1 && Math.abs(ix) < 95) { jersey(ix - 4.4, iz + 9.2, true); jersey(ix + 1.2, iz + 9.2, true); if (rnd() < 0.5) sandbags(ix + 4.6, iz + 11, true, 3.2, 0); }
+      const n = rnd() < 0.7 ? 1 : 0;
+      for (let i = 0; i < n; i++) { const z = iz + PZ / 2 + rr(-4, 4), side = rnd() < 0.5 ? -1 : 1, k = rnd(); if (k < 0.12) car(ix + side * 2.4, z, false, 'bus', { burnt: rnd() < 0.35 }); else car(ix + side * rr(3.6, 4.8), z, false, 'car', { burnt: rnd() < 0.2 }); }
     }
     if (c < COLS) { // the street running east
       const n = rnd() < 0.6 ? 1 : 0;
-      for (let i = 0; i < n; i++) car(ix + PX / 2 + rr(-7, 7), iz + (rnd() < 0.5 ? -1 : 1) * rr(3.6, 4.8), true, rnd() < 0.15 ? 'truck' : 'car', { burnt: rnd() < 0.18 });
+      for (let i = 0; i < n; i++) car(ix + PX / 2 + rr(-6, 6), iz + (rnd() < 0.5 ? -1 : 1) * rr(3.6, 4.8), true, rnd() < 0.15 ? 'truck' : 'car', { burnt: rnd() < 0.18 });
+    }
+    for (const R of [1.5, 2.5]) {
+      if (b === R && a <= R) { const z = iz + Math.sign(iz) * 9.2; jersey(ix - 4.4, z, true); jersey(ix + 1.2, z, true); if (rnd() < 0.5) sandbags(ix + 4.6, z - Math.sign(iz) * 1.8, true, 3.2, 0); }
+      if (a === R && b <= R) { const x = ix + Math.sign(ix) * 9.2; jersey(x, iz - 4.4, false); jersey(x, iz + 1.2, false); if (rnd() < 0.5) sandbags(x - Math.sign(ix) * 1.8, iz + 4.6, false, 3.2, 0); }
     }
   }
   // City limits
-  solid(-BOUND_X - 2, 0, 0, 4, 60, 500); solid(BOUND_X + 2, 0, 0, 4, 60, 500); solid(0, 0, -BOUND_Z - 2, 210, 60, 4); solid(0, 0, BOUND_Z + 2, 210, 60, 4);
+  for (const s of [-1, 1]) { solid(s * (BOUND_X + 2), 0, 0, 4, 60, BOUND_Z * 2 + 8); solid(0, 0, s * (BOUND_Z + 2), BOUND_X * 2 + 8, 60, 4); }
   return out;
 }

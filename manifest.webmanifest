@@ -1,0 +1,9 @@
+{
+  "name": "ZombieBomber",
+  "short_name": "ZombieBomber",
+  "start_url": "./",
+  "display": "fullscreen",
+  "background_color": "#04070b",
+  "theme_color": "#04070b",
+  "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png" }]
+}

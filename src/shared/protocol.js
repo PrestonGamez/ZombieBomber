@@ -8,7 +8,7 @@ const dv = new DataView(buf);
 export function encodeSnapshot(s) {
   let o = 0;
   dv.setUint32(o, s.time * 1000); o += 4;
-  dv.setUint8(o++, s.front);
+  dv.setUint8(o++, s.fronts.reduce((a, f, i) => a | f << i * 2, 0)); // two bits a side
   for (const p of s.points) { dv.setInt8(o++, Math.round(p.prog)); dv.setInt8(o++, p.owner); dv.setUint8(o++, Math.min(255, p.humans)); dv.setUint8(o++, Math.min(255, p.zombies)); }
   for (const a of s.soldiers) {
     dv.setUint8(o++, a.ctrl == null ? 0 : a.ctrlIdx + 1);
@@ -29,7 +29,7 @@ export function encodeSnapshot(s) {
 
 export function decodeSnapshot(ab) {
   const d = new DataView(ab); let o = 0;
-  const s = { time: d.getUint32(0) / 1000, front: d.getUint8(4), points: [], soldiers: [], zombies: [] };
+  const s = { time: d.getUint32(0) / 1000, fronts: [0, 1, 2, 3].map(i => d.getUint8(4) >> i * 2 & 3), points: [], soldiers: [], zombies: [] };
   o = 5;
   for (let i = 0; i < POINTS.length; i++, o += 4) s.points.push({ prog: d.getInt8(o), owner: d.getInt8(o + 1), humans: d.getUint8(o + 2), zombies: d.getUint8(o + 3) });
   for (let i = 0; i < ROSTER.length; i++, o += 12) s.soldiers.push({

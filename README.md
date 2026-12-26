@@ -27,11 +27,23 @@ and open http://localhost:8080.
 | M or Tab | Recon map, pick a blue dot to become that soldier |
 | 3, 4, 5 | Fly a cruise missile, A-10 or AC-130 (costs supply, earned by kills) |
 
-Phones and tablets get on-screen controls.
+On a phone or tablet, hold it sideways if you can:
+
+| Touch | Does |
+| --- | --- |
+| Left thumb, anywhere on the left | Move |
+| Right thumb, anywhere else, even on a button | Look |
+| Aim | Tap to look through the sight, tap again to lower it |
+| Fire, Jump, Slide, Reload, Bomb | What they say |
+| The two gun buttons | Swap gun |
+| The radar | Recon map: tap a blue dot, then Drop in |
+| Strikes | Pick a cruise missile, A-10 or AC-130 |
+
+Settings has look speed, aim assist, button size, and a hold-to-aim option. On an iPhone, Share then Add to Home Screen plays it full screen.
 
 ## How a mission works
 
-The city has five districts. Hold both points in the front district and people keep evacuating. Lose both and the front falls back one district, along with everyone still in it. Take both points ahead of you to push the zombies back. Clear the Hive, or hold until everyone is out, to win.
+The city is surrounded. North, East, South and West each have their own front line, with City Hall in the middle. Hold the district in front of the line and people keep evacuating. Lose it and that side falls back one district, along with everyone still in it. Take the point ahead of the line to push that side out again, and clear the nest at the edge of the city to stop zombies coming from there. Burn all four nests, or hold until everyone is out, to win. If City Hall falls, it is over.
 
 ## Add to it
 
@@ -41,12 +53,14 @@ Most of the game is data in [`src/shared/config.js`](src/shared/config.js). Chan
 | --- | --- |
 | Guns, attachments, perks, soldiers, strikes, difficulty | `src/shared/config.js` |
 | Zombie types and what mutates into what | `ZTYPES` and `MUTATIONS` in `src/shared/config.js`, looks in `STRAIN` in `src/client/actors.js` |
-| Streets, buildings, objectives | `src/shared/layout.js` |
-| Gun models | `MODELS` in `src/client/guns.js` |
+| Districts, sides, how far the front lines move | `POINTS`, `SIDES` and `REACH` in `src/shared/config.js` |
+| Streets, buildings, what each district looks like | `src/shared/layout.js` |
+| Gun models | `MODELS` in `src/client/gunmodels.js`, attachments in `src/client/guns.js` |
 | Colors, lighting, sky | `LOOKS` in `src/client/gfx.js` |
 | Textures and pixel size | `src/client/textures.js` |
 | Zombie and squad behavior, spawning, win and loss | `src/shared/sim.js` |
 | Recon map | `src/client/recon.js` |
+| Phone controls | `src/client/touch.js`, the `#touch` part of `index.html`, and the touch part of `css/style.css` |
 | Sounds | `src/client/audio.js` |
 
 A new gun needs an entry in `WEAPONS`, a model in `MODELS`, and its name in the `guns` list of a class.

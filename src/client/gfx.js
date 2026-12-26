@@ -1,5 +1,6 @@
 // Renderer, HDR pipeline (MSAA scene -> bloom -> grade) and the shared material patch.
 import * as THREE from 'three';
+import { PX, PZ, REACH, START_FRONT } from '../shared/config.js';
 
 // Lighting presets. Change LOOK to relight the whole game.
 export const LOOKS = {
@@ -16,7 +17,7 @@ const c3 = a => new THREE.Color(...a);
 export const SUN = new THREE.Vector3(...LOOK.sun).normalize();
 export const HUMAN = new THREE.Color(0.10, 0.52, 1.0), INFECTED = new THREE.Color(0.18, 1.0, 0.10); // blue holds, green spreads
 export const U = { // uniforms shared by every patched material
-  uTime: { value: 0 }, uFrontZ: { value: -42 }, uSun: { value: SUN }, uFogSun: { value: c3(LOOK.fogSun) }, uAlt: { value: 0 }, uHeat: { value: 0 }, uNoise: { value: null }, uWin: { value: LOOK.windows },
+  uTime: { value: 0 }, uReach: { value: new THREE.Vector4().setScalar(REACH[START_FRONT]) }, uSun: { value: SUN }, uFogSun: { value: c3(LOOK.fogSun) }, uAlt: { value: 0 }, uHeat: { value: 0 }, uNoise: { value: null }, uWin: { value: LOOK.windows },
   kZen: { value: c3(LOOK.zen) }, kMid: { value: c3(LOOK.mid) }, kHor: { value: c3(LOOK.hor) }, kHorSun: { value: c3(LOOK.horSun) }, kCloud: { value: c3(LOOK.cloud) }, kCloudLit: { value: c3(LOOK.cloudLit) }, kDisk: { value: c3(LOOK.disk) }, kStars: { value: LOOK.stars },
 };
 
@@ -39,6 +40,10 @@ function noiseTexture() {
   return t;
 }
 
+// Meters inside held ground, negative once infected. Same sum as held() in config.js. uReach is north, east, south, west.
+export const HELD = `uniform vec4 uReach; float held(vec2 p) { vec2 q = abs(p) / vec2(${PX}.0, ${PZ}.0); float k = smoothstep(-0.3, 0.3, (q.x - q.y) / (q.x + q.y + 1e-4));
+  float R = mix(p.y > 0.0 ? uReach.z : uReach.x, p.x > 0.0 ? uReach.y : uReach.w, k); q *= q; q *= q; return (R - sqrt(sqrt(q.x + q.y))) * 43.0; }`;
+
 // Adds sun-tinted height fog to a standard material, plus infection growth when asked.
 // extra: { infect, uniforms, vPars, vMain, fPars, color, normal, rough, emissive }
 export function patch(mat, extra = {}) {
@@ -52,19 +57,19 @@ export function patch(mat, extra = {}) {
         #endif
         vW = (modelMatrix * wPos).xyz;\n${extra.vMain || ''}`);
     let f = sh.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vW; uniform float uTime, uFrontZ, uAlt, uWin, uHeat; uniform vec3 uSun, uFogSun; uniform sampler2D uNoise;\nfloat infect; vec3 pw;\n${extra.fPars || ''}`);
+      varying vec3 vW; uniform float uTime, uAlt, uWin, uHeat; uniform vec3 uSun, uFogSun; uniform sampler2D uNoise;\n${HELD}\nfloat infect; vec3 pw;\n${extra.fPars || ''}`);
     f = f.replace('#include <color_fragment>', `#include <color_fragment>
       infect = 0.0; pw = floor((vW + 0.0137) * 14.0) / 14.0; // world locked pixel grid
       ${extra.infect ? `{ vec2 nz = texture2D(uNoise, pw.xz * 0.016 + pw.y * 0.021).rg;
         float veins = 1.0 - abs(texture2D(uNoise, pw.xz * 0.055 + vec2(pw.y * 0.07, -pw.y * 0.05)).g * 2.0 - 1.0);
-        infect = smoothstep(6.0, -10.0, vW.z - uFrontZ + (nz.r - 0.5) * 70.0) * smoothstep(9.0, 0.5, vW.y - (nz.g - 0.42) * 22.0) * smoothstep(0.36, 0.58, nz.g + 0.08);
+        infect = smoothstep(6.0, -10.0, held(vW.xz) + (nz.r - 0.5) * 50.0) * smoothstep(3.2, 0.2, vW.y - (nz.g - 0.46) * 9.0) * smoothstep(0.47, 0.62, nz.g); // GREEN: raise the last two numbers for less, lower them for more
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.018, 0.040, 0.022) * (0.6 + veins), infect * 0.9);
         infect *= pow(veins, 30.0); }` : ''}
       ${extra.color || ''}`);
     if (extra.normal) f = f.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${extra.normal}`);
     if (extra.rough) f = f.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${extra.rough}`);
     f = f.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-      totalEmissiveRadiance += vec3(0.22, 1.9, 0.14) * infect * (0.5 - uAlt * 0.1) * (1.0 - uHeat * 0.85) * (0.65 + 0.35 * sin(uTime * 2.2 + vW.x * 0.3 + vW.z * 0.2));
+      totalEmissiveRadiance += vec3(0.22, 1.9, 0.14) * infect * (0.26 + uAlt * 0.1) * (1.0 - uHeat * 0.85) * (0.65 + 0.35 * sin(uTime * 2.2 + vW.x * 0.3 + vW.z * 0.2));
       ${extra.emissive || ''}`);
     f = f.replace('#include <fog_fragment>', `#ifdef USE_FOG
       { vec3 vd = vW - cameraPosition; float dist = length(vd); vd /= dist;
@@ -121,7 +126,7 @@ export class Gfx {
 
     this.sun = new THREE.DirectionalLight(c3(LOOK.light), LOOK.power); this.scene.add(this.sun, this.sun.target);
     this.scene.add(new THREE.HemisphereLight(c3(LOOK.sky), c3(LOOK.ground), LOOK.hemi));
-    const vs = new THREE.DirectionalLight(c3(LOOK.light), LOOK.power * 1.1); vs.position.set(-2, 3, 1.5); this.rim = new THREE.DirectionalLight(0x4aa8ff, 0); this.rim.position.set(1.5, 1.2, -2); this.key = new THREE.DirectionalLight(0xdfeeff, 0); this.key.position.set(-1, 2.2, 2.5); this.vm.add(this.rim, this.key); this.vm.add(vs, new THREE.HemisphereLight(c3(LOOK.sky), c3(LOOK.ground), LOOK.hemi * 1.3));
+    const vs = new THREE.DirectionalLight(c3(LOOK.light), LOOK.power * 1.7); vs.position.set(-2, 3, 1.5); this.rim = new THREE.DirectionalLight(0x4aa8ff, 0); this.rim.position.set(1.5, 1.2, -2); this.key = new THREE.DirectionalLight(0xdfeeff, 0); this.key.position.set(-1, 2.2, 2.5); this.vm.add(this.rim, this.key); this.vm.add(vs, new THREE.HemisphereLight(c3(LOOK.sky), c3(LOOK.ground), LOOK.hemi * 1.7));
     this.vmFlash = new THREE.PointLight(0xffb060, 0, 3); this.vm.add(this.vmFlash);
 
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); quad.frustumCulled = false; this.quad = quad; this.qs = new THREE.Scene(); this.qs.add(quad); this.qc = new THREE.Camera();

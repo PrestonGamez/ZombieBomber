@@ -1,5 +1,5 @@
 // Static collision world: axis aligned boxes in a uniform bucket grid.
-const CELL = 8, OX = -112, OZ = -256, W = 28, H = 64;
+const CELL = 8, OX = -184, OZ = -176, W = 46, H = 44;
 
 export class CollisionWorld {
   constructor(colliders) {
