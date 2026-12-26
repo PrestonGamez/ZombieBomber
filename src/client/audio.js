@@ -38,6 +38,7 @@ export class Sound {
       case 'sizzle': b = B(20, 0.7); if (!b) return; this.burst(b, { f0: 6500, f1: 2600, dur: 1.6, g: 0.6, type: 'highpass' }); this.burst(b, { f0: 900, f1: 200, dur: 0.6, g: 0.9 }); break;
       case 'stick': b = B(8, 0.5); if (!b) return; this.burst(b, { f0: 900, f1: 260, dur: 0.07, g: 1 }); this.tone(b, { t: 0.12, f0: 2300, f1: 2280, dur: 0.05, g: 0.35, type: 'square' }); break;
       case 'beep': b = B(1, 0.2); for (const t of [0, 0.09]) this.tone(b, { t, f0: 2600, f1: 2580, dur: 0.05, g: 0.6, type: 'square' }); break;
+      case 'static': b = B(1, 0.3); this.burst(b, { f0: 5200, f1: 3600, dur: 0.5, g: 0.8, type: 'highpass' }); this.tone(b, { f0: 118, f1: 116, dur: 0.4, g: 0.3, type: 'sawtooth' }); break;
       case 'buzz': b = B(7, 0.35); if (b) for (const f of [188, 251]) this.tone(b, { f0: f, f1: f * 1.02, dur: 0.24, g: 0.3, type: 'sawtooth', a: 0.06 }); break;
       case 'brrt': b = this.bus(null, null, 1, 0.34); this.burst(b, { f0: 900, f1: 380, dur: 0.12, g: 1 }); this.tone(b, { f0: 74, f1: 62, dur: 0.12, g: 0.7, type: 'sawtooth' }); break;
       case 'thump': b = B(60, 0.5); if (b) { this.tone(b, { f0: 95, f1: 40, dur: 0.16, g: 1 }); this.burst(b, { f0: 1200, f1: 200, dur: 0.12, g: 0.6 }); } break;

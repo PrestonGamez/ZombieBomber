@@ -159,6 +159,7 @@ export class Gfx {
         c = pow(max(c, 0.0), vec3(1.0 / 2.2));
         c += (fract(sin(dot(gl_FragCoord.xy + time, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.022;
         gl_FragColor = vec4(c, 1.0); }`, { t: T(), bl: T(), bloom: { value: 0.5 }, hurt: { value: 0 }, low: { value: 0 }, gray: { value: 0 }, thermal: { value: 0 }, time: U.uTime, warp: { value: 0 }, sunP: { value: new THREE.Vector3() }, res: { value: new THREE.Vector2() } });
+    this.feed = null; // set to a Feed to see through the drone's camera
     this.dyn = 1; this.frameMs = 12; this.setQuality(quality);
     this.v = new THREE.Vector3(); this.sunPos = new THREE.Vector3();
   }
@@ -214,6 +215,6 @@ export class Gfx {
     const F = this.final.uniforms; F.t.value = this.rt.texture; F.bl.value = this.ups[0].texture; F.bloom.value = 0.42;
     this.sunPos.copy(SUN).multiplyScalar(500).add(cam.position).project(cam); const vis = this.sunPos.z < 1 ? Math.max(0, 1 - Math.max(Math.abs(this.sunPos.x), Math.abs(this.sunPos.y)) * 0.55) : 0;
     F.sunP.value.set(this.sunPos.x * 0.5 + 0.5, this.sunPos.y * 0.5 + 0.5, vis);
-    this.draw(this.final, null);
+    if (this.feed) { this.feed.size(cam.aspect); this.draw(this.final, this.feed.rt); this.draw(this.feed.ready(U.uTime.value), null); } else this.draw(this.final, null);
   }
 }
