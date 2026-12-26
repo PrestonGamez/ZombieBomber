@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three';
 import { POWERS, clamp, lerp } from '../shared/config.js';
 import { cbox, ccyl } from './city.js';
 import { patch } from './gfx.js';
+import { BOUND_X, BOUND_Z } from '../shared/layout.js';
 
 const X = Math.PI / 2, flat = a => mergeGeometries(a.map(g => { const h = g.index ? g.toNonIndexed() : g; if (h.attributes.uv) h.deleteAttribute('uv'); return h; }));
 const GR = 0x6d7a86, D = 0x2a3038, L = 0x98a5b0;
@@ -32,12 +33,12 @@ export class Powers {
   drop(id) { const c = this.crafts.get(id); if (c) { this.g.gfx.scene.remove(c.mesh); this.crafts.delete(id); } }
   remote(id, k, a) { const c = this.craft(id, k); c.to = a; c.seen = this.g.time; if (!c.init) { c.init = true; c.mesh.position.set(a[0], a[1], a[2]); this.g.sound.play('flyby'); } }
 
-  begin(k, sx, sz) {
-    const F = this.g.view.frontZ(), P = POWERS[k];
+  begin(k, sx, sz, yaw = 0) {
+    const P = POWERS[k], back = d => [sx + Math.sin(yaw) * d, sz + Math.cos(yaw) * d];
     this.active = { k, t: P.time, ammo: { ...P.ammo }, cool: {}, queue: [], sendT: 0, airT: 0, gun: 0, trauma: 0, speed: k === 'a10' ? 58 : 46, ending: 0 };
-    if (k === 'a10') { this.pos.set(clamp(sx, -60, 60), 78, Math.min(250, sz + 170)); this.yaw = 0; this.pitch = -0.12; this.roll = 0; }
-    else if (k === 'cruise') { this.pos.set(clamp(sx, -70, 70), 105, Math.min(250, sz + 120)); this.yaw = 0; this.pitch = -0.42; this.roll = 0; }
-    else { this.orbit = 0.6; this.focus = { x: clamp(sx, -50, 50), z: F + 6 }; this.yaw = 0; this.pitch = -0.9; this.aimYaw = 0; this.aimPitch = 0; }
+    if (k === 'a10') { const [x, z] = back(160); this.pos.set(x, 78, z); this.yaw = yaw; this.pitch = -0.12; this.roll = 0; }
+    else if (k === 'cruise') { const [x, z] = back(115); this.pos.set(x, 105, z); this.yaw = yaw; this.pitch = -0.42; this.roll = 0; }
+    else { this.orbit = 0.6; const [x, z] = back(-35); this.focus = { x: clamp(x, -140, 140), z: clamp(z, -130, 130) }; this.yaw = 0; this.pitch = -0.9; this.aimYaw = 0; this.aimPitch = 0; }
     this.g.sound.play('flyby');
   }
   end(tell = true) { if (!this.active) return; this.flush(); if (tell) this.g.send({ t: 'powerEnd' }); this.active = null; this.drop('me'); this.g.powerDone(); }
@@ -63,7 +64,7 @@ export class Powers {
     this.yaw -= A.tx * rate * dt; this.pitch = clamp(this.pitch - A.ty * rate * 0.85 * dt, -1.35, 0.8); this.roll = lerp(this.roll, -A.tx * (jet ? 1.05 : 0.6), 1 - Math.exp(-dt * 5));
     if (jet) A.speed = clamp(A.speed + inp.f * 34 * dt, 42, 92); else A.speed = Math.min(74, A.speed + dt * 9);
     if (jet) { // auto-level near the deck, stay over the city
-      const out = Math.max(0, Math.abs(this.pos.x) - 92, Math.abs(this.pos.z) - 235), min = lerp(28, 125, clamp(out / 60, 0, 1));
+      const out = Math.max(0, Math.abs(this.pos.x) - BOUND_X, Math.abs(this.pos.z) - BOUND_Z), min = lerp(28, 125, clamp(out / 60, 0, 1));
       if (this.pos.y < min + 12) this.pitch += (clamp((min + 12 - this.pos.y) / 12, 0, 1.4) * 0.75 - Math.min(0, this.pitch)) * dt * 3.2; if (this.pos.y > 165) this.pitch -= dt * 0.8;
       if (out > 130) { const want = Math.atan2(this.pos.x, this.pos.z), d = ((want - this.yaw + Math.PI) % 6.283 + 6.283) % 6.283 - Math.PI; this.yaw += clamp(d, -1, 1) * dt * 1.6; }
       this.pos.y = Math.max(this.pos.y, min * 0.85);
@@ -105,7 +106,7 @@ export class Powers {
   }
 
   flyGunship(dt, inp, A, cam, S) {
-    this.orbit += dt * 0.085; const f = this.focus; f.x = clamp(f.x + inp.r * dt * 26, -80, 80); f.z = clamp(f.z - inp.f * dt * 26, -225, 225);
+    this.orbit += dt * 0.085; const f = this.focus; f.x = clamp(f.x + inp.r * dt * 26, 8 - BOUND_X, BOUND_X - 8); f.z = clamp(f.z - inp.f * dt * 26, 8 - BOUND_Z, BOUND_Z - 8);
     this.pos.set(f.x + Math.cos(this.orbit) * 105, 112, f.z + Math.sin(this.orbit) * 105);
     this.aimYaw -= inp.dx * 0.0011; this.aimPitch = clamp(this.aimPitch - inp.dy * 0.0011, -0.6, 0.55); this.aimYaw = clamp(this.aimYaw, -0.75, 0.75);
     const base = Math.atan2(this.pos.x - f.x, this.pos.z - f.z), bp = -Math.atan2(112, 105);

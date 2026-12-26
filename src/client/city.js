@@ -2,8 +2,8 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three';
 import { mulberry32 } from '../shared/config.js';
-import { COLS, ROWS, PX, PZ, HX, HZ, CURB, colX, rowZ, STREET } from '../shared/layout.js';
-import { patch, U } from './gfx.js';
+import { COLS, ROWS, PX, PZ, HX, HZ, CURB, colX, rowZ, EDGE_X, EDGE_Z, BOUND_X, BOUND_Z } from '../shared/layout.js';
+import { patch, U, HELD } from './gfx.js';
 import * as tx from './textures.js';
 
 const col = new THREE.Color(), X90 = Math.PI / 2;
@@ -50,7 +50,7 @@ function heli(p) {
 
 export function buildCity(L, gfx) {
   const g0 = new THREE.Group(), rnd = mulberry32(77);
-  const CH = 6, chunk = z => Math.max(0, Math.min(CH - 1, Math.floor((z + 240) / 80)));
+  const NX = 4, NZ = 3, CH = NX * NZ, cell = (v, half, n) => Math.max(0, Math.min(n - 1, Math.floor((v + half) / (half * 2) * n))), chunk = (x, z) => cell(z, BOUND_Z, NZ) * NX + cell(x, BOUND_X, NX);
   const add = (geo, mat, cast = true, recv = true) => { const m = new THREE.Mesh(geo, mat); m.castShadow = cast; m.receiveShadow = recv; m.matrixAutoUpdate = false; g0.add(m); return m; };
 
   // ---- facades: window rows always fit the wall, lit windows are picked per window in the shader ----
@@ -59,7 +59,7 @@ export function buildCity(L, gfx) {
     infect: true, fPars, vPars: 'attribute float seed; varying float vSeed; varying vec2 vUvF;', vMain: 'vSeed = seed; vUvF = uv;',
     color: 'diffuseColor.rgb *= mix(0.5, 1.0, smoothstep(0.0, 5.0, vW.y)) * (0.86 + 0.28 * texture2D(uNoise, vec2(pw.x + pw.z, pw.y) * 0.03).r);',
     emissive: `{ vec4 om = texture2D(roughnessMap, vRoughnessMapUv); vec2 id = floor(vUvF * vec2(4.0, ${bays}.0)); float hh = h21(id + floor(vSeed + 0.5));
-      float power = smoothstep(-4.0, 14.0, vW.z - uFrontZ + (h21(vec2(floor(vSeed + 0.5), 3.0)) - 0.5) * 26.0); float on = step(0.74, hh) * power;
+      float power = smoothstep(-4.0, 14.0, held(vW.xz) + (h21(vec2(floor(vSeed + 0.5), 3.0)) - 0.5) * 26.0); float on = step(0.74, hh) * power;
       vec3 wc = hh > 0.93 ? vec3(0.55, 0.8, 1.0) : mix(vec3(1.0, 0.55, 0.22), vec3(1.0, 0.75, 0.42), fract(hh * 37.0));
       totalEmissiveRadiance += om.r * on * wc * uWin * (0.55 + fract(hh * 91.0) * 1.1); }`,
   });
@@ -73,7 +73,7 @@ export function buildCity(L, gfx) {
   };
   const props = Array.from({ length: CH }, () => []), glow = [];
   const facadeBuilding = (b, far) => {
-    const x0 = b.x - b.w / 2, x1 = b.x + b.w / 2, z0 = b.z - b.d / 2, z1 = b.z + b.d / 2, ch = chunk(b.z), sh = 4.2, W = [[x0, z1, x1, z1], [x1, z1, x1, z0], [x1, z0, x0, z0], [x0, z0, x0, z1]];
+    const x0 = b.x - b.w / 2, x1 = b.x + b.w / 2, z0 = b.z - b.d / 2, z1 = b.z + b.d / 2, ch = chunk(b.x, b.z), sh = 4.2, W = [[x0, z1, x1, z1], [x1, z1, x1, z0], [x1, z0, x0, z0], [x0, z0, x0, z1]];
     W.forEach(([ax, az, bx, bz], k) => {
       const len = Math.hypot(bx - ax, bz - az), rows = Math.max(1, Math.round((b.h - sh) / 3.3)), off = (b.seed + k * 7) % 4;
       const Bs = bin(`s${ch}`, quadBin), n0 = Bs.u.length; wall(Bs, ax, az, bx, bz, 0, sh, Math.max(1, Math.round(len / 4.6)) / 4, 1, b.tint, b.seed + k); for (let q = n0; q < Bs.u.length; q += 2) Bs.u[q] += off / 4;
@@ -95,23 +95,24 @@ export function buildCity(L, gfx) {
   };
   L.buildings.forEach(b => facadeBuilding(b));
   // Skyline beyond the playable streets
-  for (const s of [-1, 1]) for (let z = -245; z < 245;) { const d = 16 + rnd() * 16, h = 14 + rnd() * 22; facadeBuilding({ x: s * 106, z: z + d / 2, w: 18, d, h, style: rnd() * 5 | 0, tint: 0.75 + rnd() * 0.25, seed: rnd() * 999 | 0 }, true); if (rnd() < 0.5) facadeBuilding({ x: s * (140 + rnd() * 70), z: z + d / 2, w: 24, d: 22, h: 45 + rnd() * 70, style: [2, 3, 3, 1][rnd() * 4 | 0], tint: 0.8, seed: rnd() * 999 | 0 }, true); z += d + 0.5; }
-  for (const s of [-1, 1]) for (let x = -95; x < 95;) { const w = 18 + rnd() * 16, h = 14 + rnd() * 24; facadeBuilding({ x: x + w / 2, z: s * 247, w, d: 18, h, style: rnd() * 5 | 0, tint: 0.8, seed: rnd() * 999 | 0 }, true); facadeBuilding({ x: x + w / 2 + 5, z: s * (285 + rnd() * 50), w: 24, d: 24, h: 50 + rnd() * 80, style: 3 - (rnd() * 2 | 0), tint: 0.8, seed: rnd() * 999 | 0 }, true); x += w + 0.5; }
+  const far = (x, z, w, d, h, style, tint) => facadeBuilding({ x, z, w, d, h, style, tint, seed: rnd() * 999 | 0 }, true), OX = BOUND_X + 9, OZ = BOUND_Z + 9;
+  for (const s of [-1, 1]) for (let z = -OZ - 9; z < OZ + 9;) { const d = 16 + rnd() * 16; far(s * OX, z + d / 2, 18, d, 14 + rnd() * 22, rnd() * 5 | 0, 0.75 + rnd() * 0.25); if (rnd() < 0.55) far(s * (OX + 34 + rnd() * 70), z + d / 2, 24, 22, 45 + rnd() * 70, [2, 3, 3, 1][rnd() * 4 | 0], 0.8); z += d + 0.5; }
+  for (const s of [-1, 1]) for (let x = -BOUND_X; x < BOUND_X;) { const w = 18 + rnd() * 16; far(x + w / 2, s * OZ, w, 18, 14 + rnd() * 24, rnd() * 5 | 0, 0.8); if (rnd() < 0.6) far(x + w / 2 + 5, s * (OZ + 38 + rnd() * 50), 24, 24, 50 + rnd() * 80, 3 - (rnd() * 2 | 0), 0.8); x += w + 0.5; }
   for (const k in bins) {
     const b = bins[k], g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(b.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(b.n, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(b.u, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(b.c, 3)); g.setAttribute('seed', new THREE.Float32BufferAttribute(b.s, 1)); g.setIndex(b.i);
     add(g, k[0] === 's' ? shopMat : mats[+k[0]]);
   }
 
   // ---- ground ----
-  const shade = tx.shadeMap(L.colliders, 100, 240), shU = { uShade: { value: shade } }, wet = `
-      vec2 su = (pw.xz + vec2(100.0, 240.0)) / vec2(200.0, 480.0); float shd = texture2D(uShade, su).r; diffuseColor.rgb *= mix(0.22, 1.0, shd) * (0.7 + 0.6 * texture2D(uNoise, pw.xz * 0.011).g);
+  const SX = BOUND_X + 3, SZ = BOUND_Z + 3, SU = `(pw.xz + vec2(${SX.toFixed(1)}, ${SZ.toFixed(1)})) / vec2(${(SX * 2).toFixed(1)}, ${(SZ * 2).toFixed(1)})`, shade = tx.shadeMap(L.colliders, SX, SZ), shU = { uShade: { value: shade } }, wet = `
+      vec2 su = ${SU}; float shd = texture2D(uShade, su).r; diffuseColor.rgb *= mix(0.22, 1.0, shd) * (0.7 + 0.6 * texture2D(uNoise, pw.xz * 0.011).g);
       pud = smoothstep(0.55, 0.66, texture2D(uNoise, pw.xz * 0.027).r) * WET; diffuseColor.rgb *= 1.0 - pud * 0.5;`;
   const groundMat = (t, wetK) => patch(new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, roughness: 0.92, metalness: 0 }), {
     infect: true, uniforms: shU, fPars: 'uniform sampler2D uShade; float pud;', color: wet.replace('WET', wetK), rough: 'roughnessFactor = mix(roughnessFactor, 0.07, pud);',
     normal: 'normal = normalize(mix(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), pud * 0.93));', emissive: '',
   });
   const uvWorld = (g, s) => { const p = g.attributes.position, u = g.attributes.uv; for (let i = 0; i < p.count; i++) u.setXY(i, p.getX(i) / s, p.getZ(i) / s); return g; };
-  const road = new THREE.PlaneGeometry(240, 520, 1, 6); road.rotateX(-Math.PI / 2); add(uvWorld(road, 7), groundMat(tx.asphalt(), '0.95'), false);
+  const road = new THREE.PlaneGeometry(BOUND_X * 2 + 60, BOUND_Z * 2 + 60, 4, 4); road.rotateX(-Math.PI / 2); add(uvWorld(road, 7), groundMat(tx.asphalt(), '0.95'), false);
   const slabs = [], curbs = [];
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
     const s = new THREE.PlaneGeometry(HX * 2, HZ * 2); s.rotateX(-Math.PI / 2); s.translate(colX(c), CURB, rowZ(r)); slabs.push(uvWorld(s, 3.2));
@@ -122,15 +123,15 @@ export function buildCity(L, gfx) {
   // ---- road paint ----
   const lines = [], ln = (x, z, w, d, c = 0xb8b4a8) => { const g = new THREE.PlaneGeometry(w, d); g.rotateX(-Math.PI / 2); g.translate(x, 0.015, z); lines.push(paint(g, c)); };
   for (let c = 0; c <= COLS; c++) for (let r = 0; r < ROWS; r++) {
-    const x = -90 + PX * c, z = rowZ(r); for (let k = -4; k <= 4; k++) ln(x, z + k * 3, 0.16, 1.7, 0xc09a3a);
+    const x = c * PX - EDGE_X, z = rowZ(r); for (let k = -4; k <= 4; k++) ln(x, z + k * 3, 0.16, 1.7, 0xc09a3a);
     for (const s of [-1, 1]) { for (let k = -5; k <= 5; k++) ln(x + k * 1.12, z + s * (HZ - 1.4), 0.55, 2.4); ln(x + s * 6.4, z, 0.12, HZ * 2 - 7); }
   }
-  for (let r = 0; r <= ROWS; r++) for (let c = 0; c < COLS; c++) { const z = -231 + PZ * r, x = colX(c); for (let k = -4; k <= 4; k++) ln(x + k * 3.2, z, 1.7, 0.16, 0xc09a3a); for (const s of [-1, 1]) for (let k = -5; k <= 5; k++) ln(x + s * (HX - 1.4), z + k * 1.12, 2.4, 0.55); }
-  const paintMat = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), { infect: true, uniforms: shU, fPars: 'uniform sampler2D uShade;', color: 'diffuseColor.rgb *= mix(0.25, 1.0, texture2D(uShade, (vW.xz + vec2(100.0, 240.0)) / vec2(200.0, 480.0)).r); diffuseColor.a = smoothstep(0.36, 0.56, texture2D(uNoise, pw.xz * 0.19).g + 0.08) * 0.85;' });
+  for (let r = 0; r <= ROWS; r++) for (let c = 0; c < COLS; c++) { const z = r * PZ - EDGE_Z, x = colX(c); for (let k = -4; k <= 4; k++) ln(x + k * 3.2, z, 1.7, 0.16, 0xc09a3a); for (const s of [-1, 1]) for (let k = -5; k <= 5; k++) ln(x + s * (HX - 1.4), z + k * 1.12, 2.4, 0.55); }
+  const paintMat = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), { infect: true, uniforms: shU, fPars: 'uniform sampler2D uShade;', color: `diffuseColor.rgb *= mix(0.25, 1.0, texture2D(uShade, ${SU}).r); diffuseColor.a = smoothstep(0.36, 0.56, texture2D(uNoise, pw.xz * 0.19).g + 0.08) * 0.85;` });
   add(mergeGeometries(lines), paintMat, false);
 
   // ---- props ----
-  const q = p => props[chunk(p.z)];
+  const q = p => props[chunk(p.x, p.z)];
   for (const p of L.props) {
     if (p.k === 'b') { const g = cbox(p.w, p.h, p.d, p.c, 0, 0, 0, p.rx || 0, p.ry || 0, p.rz || 0); g.translate(p.x, p.y + p.h / 2, p.z); if (p.m === 'e') glow.push([g, p.i || 2, 0]); else q(p).push(g); }
     else if (p.k === 'c') { const g = p.lx ? ccyl(p.r, p.r, p.h, p.seg || 14, p.c, p.x, p.y + p.r, p.z, Math.PI / 2) : ccyl(p.rt ?? p.r, p.r, p.h, p.seg || 10, p.c, p.x, p.y + p.h / 2, p.z); if (p.m === 'e') glow.push([g, p.i || 2, 0]); else q(p).push(g); }
@@ -146,7 +147,7 @@ export function buildCity(L, gfx) {
   }
   for (const t of L.trees) { const s = t.s; q(t).push(ccyl(0.12 * s, 0.2 * s, 2.6 * s, 6, 0x4a3626, t.x, 1.9 * s, t.z)); for (let k = 0; k < 9; k++) { const g = lumpy((0.75 + rnd() * 0.6) * s, rnd() * 9); g.translate(t.x + (rnd() - 0.5) * 1.9 * s, (3.4 + rnd() * 1.5) * s, t.z + (rnd() - 0.5) * 1.9 * s); q(t).push(paint(g, [0x3c5a34, 0x2f4a30, 0x4a6438][k % 3])); } }
   const propMat = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.08 }), { infect: true, color: 'diffuseColor.rgb *= (0.66 + 0.62 * texture2D(uNoise, vec2(pw.x + pw.y * 0.7, pw.z - pw.y * 0.6) * 0.17).r) * mix(0.62, 1.0, smoothstep(0.0, 1.3, vW.y));' });
-  curbs.forEach(c => { c.computeBoundingBox(); props[chunk((c.boundingBox.min.z + c.boundingBox.max.z) / 2)].push(c); });
+  curbs.forEach(c => { c.computeBoundingBox(); props[chunk((c.boundingBox.min.x + c.boundingBox.max.x) / 2, (c.boundingBox.min.z + c.boundingBox.max.z) / 2)].push(c); });
   props.forEach(P => { if (P.length) add(mergeGeometries(P.map(g => { const h = g.index ? g.toNonIndexed() : g; if (h.attributes.uv) h.deleteAttribute('uv'); return h; })), propMat); });
 
   // ---- glowing bits: vertex colour x intensity, neon dies with the power ----
@@ -155,12 +156,12 @@ export function buildCity(L, gfx) {
   const lamps = L.lamps, lampParts = [];
   for (const l of lamps) { const P = props[0]; void P; lampParts.push(ccyl(0.06, 0.1, 6, 6, 0x2c3034, l.x, 3, l.z), cbox(1.7, 0.08, 0.1, 0x2c3034, l.x - l.dir * 0.8, 6, l.z), cbox(0.7, 0.12, 0.28, 0x2c3034, l.x - l.dir * 1.6, 5.98, l.z)); if (l.on) { const g = cbox(0.55, 0.05, 0.22, 0xffc080, l.x - l.dir * 1.6, 5.9, l.z), c = g.attributes.color; for (let i = 0; i < c.count; i++) c.setXYZ(i, c.getX(i) * 9, c.getY(i) * 9, c.getZ(i) * 9); g.setAttribute('mode', new THREE.BufferAttribute(new Float32Array(c.count).fill(1), 1)); GL.push(g); } }
   add(mergeGeometries(lampParts), propMat);
-  const glowMat = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), { vPars: 'attribute float mode; varying float vMode;', vMain: 'vMode = mode;', fPars: 'varying float vMode;', color: 'vec3 gc = diffuseColor.rgb; diffuseColor.rgb = vec3(0.02);', emissive: 'float gk = 1.0; if (vMode > 2.5) gk = step(0.5, fract(uTime * 1.7 + 0.5)); else if (vMode > 1.5) gk = step(0.5, fract(uTime * 1.7)); else if (vMode > 0.5) gk = smoothstep(-4.0, 10.0, vW.z - uFrontZ) * (0.9 + 0.1 * sin(uTime * 31.0 + vW.x)); totalEmissiveRadiance += gc * gk;' });
+  const glowMat = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), { vPars: 'attribute float mode; varying float vMode;', vMain: 'vMode = mode;', fPars: 'varying float vMode;', color: 'vec3 gc = diffuseColor.rgb; diffuseColor.rgb = vec3(0.02);', emissive: 'float gk = 1.0; if (vMode > 2.5) gk = step(0.5, fract(uTime * 1.7 + 0.5)); else if (vMode > 1.5) gk = step(0.5, fract(uTime * 1.7)); else if (vMode > 0.5) gk = smoothstep(-4.0, 10.0, held(vW.xz)) * (0.9 + 0.1 * sin(uTime * 31.0 + vW.x)); totalEmissiveRadiance += gc * gk;' });
   add(mergeGeometries(GL), glowMat, false, false);
 
   // Light pools under the lamps
   const lit = lamps.filter(l => l.on), pool = new THREE.PlaneGeometry(13, 13); pool.rotateX(-Math.PI / 2);
-  const pools = new THREE.InstancedMesh(pool, new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: 'varying vec2 vUv; varying float vP; uniform float uFrontZ; void main(){ vUv = uv - 0.5; vec4 w = instanceMatrix * vec4(position,1.0); vP = smoothstep(-4.0, 10.0, w.z - uFrontZ); gl_Position = projectionMatrix * viewMatrix * w; }', fragmentShader: 'varying vec2 vUv; varying float vP; void main(){ float d = max(0.0, 1.0 - length(vUv) * 2.0); gl_FragColor = vec4(vec3(1.0, 0.56, 0.24) * d * d * 0.42 * vP, 1.0); }' }), lit.length);
+  const pools = new THREE.InstancedMesh(pool, new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: HELD + 'varying vec2 vUv; varying float vP; void main(){ vUv = uv - 0.5; vec4 w = instanceMatrix * vec4(position,1.0); vP = smoothstep(-4.0, 10.0, held(w.xz)); gl_Position = projectionMatrix * viewMatrix * w; }', fragmentShader: 'varying vec2 vUv; varying float vP; void main(){ float d = max(0.0, 1.0 - length(vUv) * 2.0); gl_FragColor = vec4(vec3(1.0, 0.56, 0.24) * d * d * 0.42 * vP, 1.0); }' }), lit.length);
   const M = new THREE.Matrix4(); lit.forEach((l, i) => pools.setMatrixAt(i, M.makeTranslation(l.x - l.dir * 1.6, 0.17, l.z))); pools.frustumCulled = false; g0.add(pools);
 
   // ---- cars ----

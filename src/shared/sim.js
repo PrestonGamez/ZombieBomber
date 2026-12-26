@@ -1,14 +1,14 @@
 // Authoritative game simulation. Runs in a Web Worker on the host's machine; solo play uses the same path.
 import {
   TICK, POINT_RADIUS, PLAYER_HP, SOLDIER_HP, ZTYPES, ZSTATE, CLASSES, ROSTER, POWERS, BLASTS, MUTATIONS, PERKS, PERK_SLOTS, DIFFICULTY, MAX_ZOMBIES, MAX_PLAYERS,
-  LINES, POINTS, START_FRONT, WEAPON_IDS, clamp, angDiff,
+  SIDES, POINTS, CENTER, START_FRONT, REACH, pointAt, defOf, pushOf, sideOf, held, WEAPON_IDS, clamp, angDiff,
 } from './config.js';
-import { buildLayout, colX, rowZ, lineRow, groundH, PX } from './layout.js';
+import { buildLayout, groundH, PX, PZ, BOUND_X, BOUND_Z } from './layout.js';
 import { CollisionWorld } from './physics.js';
 import { Nav } from './nav.js';
 import { encodeSnapshot, FLAG } from './protocol.js';
 
-const D = [0, 0];
+const D = [0, 0], LX = BOUND_X - 1, LZ = BOUND_Z - 1;
 
 export class Sim {
   // emit(playerId | null, event): null means everyone.
@@ -23,15 +23,14 @@ export class Sim {
   }
 
   reset() {
-    this.time = 0; this.front = START_FRONT; this.over = null;
-    this.points = POINTS.map((p, i) => ({ id: i, line: p.line, x: this.layout.points[i].x, z: this.layout.points[i].z, owner: p.line >= START_FRONT ? 1 : -1, prog: p.line >= START_FRONT ? 100 : -100, humans: 0, zombies: 0 }));
-    this.pop = LINES.map((l, i) => (i >= START_FRONT ? l.pop : 0));
-    this.trapped = LINES.map((l, i) => (i >= START_FRONT ? 0 : l.pop));
+    this.time = 0; this.fronts = SIDES.map(() => START_FRONT); this.over = null;
+    this.points = POINTS.map((p, i) => ({ id: i, line: p.line, x: this.layout.points[i].x, z: this.layout.points[i].z, side: p.side, owner: p.line >= START_FRONT ? 1 : -1, prog: p.line >= START_FRONT ? 100 : -100, humans: 0, zombies: 0 }));
+    this.pop = POINTS.map(p => p.pop);
     this.saved = 0; this.lost = 0;
     this.zombies = []; this.zid = 1; this.byId = new Map();
-    this.spawnAcc = 0; this.wave = 0; this.surge = false; this.surgeT = 24; this.grace = 0; this.metaT = 0; this.focus = 0;
+    this.spawnAcc = 0; this.wave = 0; this.surge = false; this.surgeT = 24; this.grace = SIDES.map(() => 0); this.metaT = 0; this.focus = [0];
     this.timers = []; this.mutCd = 0;
-    this.soldiers = ROSTER.map(([name, cls], id) => ({ id, name, cls, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, hp: SOLDIER_HP, maxhp: SOLDIER_HP, dead: false, respawnAt: 0, ctrl: null, ctrlIdx: 0, flags: 0, weapon: 0, post: null, tgt: null, look: 0, fireT: 0, lastHurt: -99, vy: 0, busyUntil: 0 }));
+    this.soldiers = ROSTER.map(([name, cls], id) => ({ id, name, cls, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, hp: SOLDIER_HP, maxhp: SOLDIER_HP, dead: false, respawnAt: 0, ctrl: null, ctrlIdx: 0, flags: 0, weapon: 0, post: null, tgt: null, face: 0, look: 0, fireT: 0, lastHurt: -99, vy: 0, busyUntil: 0 }));
     this.assignPosts();
     for (const s of this.soldiers) this.placeAt(s, s.post.x, s.post.y, s.post.z);
     for (const p of this.players.values()) { p.soldier = null; p.supply = 120; p.kills = 0; p.deaths = 0; p.caps = 0; p.power = null; }
@@ -73,7 +72,7 @@ export class Sim {
       }
       case 'st':
         if (!s || s.id !== m.id || ![m.x, m.y, m.z, m.w, m.p].every(num)) return;
-        s.x = clamp(m.x, -96, 96); s.y = clamp(m.y, 0, 80); s.z = clamp(m.z, -237, 237); s.yaw = m.w; s.pitch = clamp(m.p, -1.55, 1.55); s.flags = m.f | 0; s.weapon = clamp(m.g | 0, 0, WEAPON_IDS.length - 1);
+        s.x = clamp(m.x, -LX, LX); s.y = clamp(m.y, 0, 80); s.z = clamp(m.z, -LZ, LZ); s.yaw = m.w; s.pitch = clamp(m.p, -1.55, 1.55); s.flags = m.f | 0; s.weapon = clamp(m.g | 0, 0, WEAPON_IDS.length - 1);
         if (!(s.flags & FLAG.BUSY) && !p.power) s.busyUntil = 0;
         break;
       case 'hit':
@@ -156,30 +155,28 @@ export class Sim {
   }
 
   // ---- squads --------------------------------------------------------------------------------
-  linePoints(l) { return this.points.filter(p => p.line === l); }
-
+  sideOpen(i) { return this.fronts[i] > 0; }
+  // Two hold, one waits to push, one covers from a roof. Squads whose side is safe back up the worst one.
   assignPosts() {
-    const def = this.linePoints(this.front), push = this.linePoints(this.front - 1), rear = this.linePoints(Math.min(this.front + 1, LINES.length - 1));
-    const around = (pt, a, r) => { const [x, z] = this.nav.nearestFree(pt.x + Math.cos(a) * r, pt.z + Math.sin(a) * r); return { x, y: 0, z, pt: pt.id, kind: 'hold' }; };
-    const stage = (pt, i) => { const sx = pt.x + (i % 2 ? 1 : -1) * PX / 2; const [x, z] = this.nav.nearestFree(clamp(sx, -90, 90) + (i % 2 ? 1.5 : -1.5), pt.z + 34 + i); return { x, y: 0, z, pt: pt.id, kind: 'attack', field: true }; };
+    const open = SIDES.map((_, i) => i).filter(i => this.sideOpen(i)).sort((a, b) => this.fronts[b] - this.fronts[a]); let spare = 0;
     this.soldiers.forEach((s, i) => {
-      let p;
-      if (i < 6) p = around(def[(i / 3) | 0], -1.57 + (i % 3 - 1) * 0.9, 7);
-      else if (i < 10) p = stage(push[(i - 6) >> 1], i % 2);
-      else if (i < 12) { const o = this.layout.posts[def[i - 10].id]; p = { x: o.x, y: o.y, z: o.z, pt: def[i - 10].id, kind: 'roof' }; }
-      else p = around(rear[i - 12], -1.57, 8);
-      s.post = p;
+      const center = i >= SIDES.length * 4, home = i >> 2, side = center ? open[(i - 16) % Math.max(1, open.length)] ?? 0 : this.sideOpen(home) ? home : open[spare++ % Math.max(1, open.length)] ?? home, S = SIDES[side], f = this.fronts[side], job = center ? 0 : i % 4;
+      const out = Math.atan2(S.z, S.x), d = this.points[center || !f ? CENTER : defOf(side, f)]; s.face = Math.atan2(-S.x, -S.z);
+      const around = (a, r) => { const [x, z] = this.nav.nearestFree(d.x + Math.cos(a) * r, d.z + Math.sin(a) * r); return { x, y: 0, z, pt: d.id, kind: 'hold' }; };
+      if (job === 3 && f) { const o = this.layout.posts[Math.min(f, 2) + side * 3]; s.post = { x: o.x, y: o.y, z: o.z, pt: d.id, kind: 'roof' }; }
+      else if (job === 2 && f) { // wait at the street corner on the way to the next point out
+        const p = this.points[pushOf(side, f)], [x, z] = this.nav.nearestFree(d.x + clamp(p.x - d.x, -PX / 2, PX / 2) + (s.id % 2 ? 1.5 : -1.5), d.z + clamp(p.z - d.z, -PZ / 2, PZ / 2)); s.post = { x, y: 0, z, pt: p.id, kind: 'attack', field: true };
+      } else s.post = around(out + (center ? Math.PI : (job ? 0.55 : -0.55) + (home !== side ? 1.6 : 0)), 7);
     });
   }
-  placeAt(s, x, y, z) { s.x = x; s.y = y || groundH(x, z); s.z = z; s.yaw = 0; s.pitch = 0; s.weapon = WEAPON_IDS.indexOf(CLASSES[s.cls].gun); }
+  placeAt(s, x, y, z) { s.x = x; s.y = y || groundH(x, z); s.z = z; s.yaw = s.face; s.pitch = 0; s.weapon = WEAPON_IDS.indexOf(CLASSES[s.cls].gun); }
 
   respawn(s) {
     s.dead = false; s.hp = s.maxhp = SOLDIER_HP; s.tgt = null; s.ctrl = null; s.flags = 0;
     if (s.post.kind === 'roof') return this.placeAt(s, s.post.x, s.post.y, s.post.z);
-    const l = Math.min(this.front + 1, LINES.length), z = l >= LINES.length ? rowZ(10) - 17 : rowZ(lineRow(l)) - 21;
-    const c = Math.round((this.points[s.post.pt].x + 67.5) / PX);
-    const [x, zz] = this.nav.nearestFree(colX(c) + (this.rng() - 0.5) * 14, z);
-    this.placeAt(s, x, 0, zz);
+    const side = this.points[s.post.pt].side, f = side < 0 ? 3 : this.fronts[side], back = this.points[side < 0 ? CENTER : pointAt(side, f + 1)]; // walk in from one district behind
+    let x = back.x, z = back.z; for (let k = 0; k < 8; k++) { [x, z] = this.nav.nearestFree(back.x + (this.rng() - 0.5) * 22, back.z + (this.rng() - 0.5) * 22); if (!this.zombies.some(q => Math.hypot(q.x - x, q.z - z) < 9)) break; }
+    this.placeAt(s, x, 0, z);
   }
 
   stepSoldier(s, dt) {
@@ -207,7 +204,7 @@ export class Sim {
       let { x: tx, z: tz } = s.post, useField = s.post.field;
       if (s.post.kind === 'attack') { // assault squads push only behind a player
         const pt = this.points[s.post.pt];
-        for (const p of this.players.values()) if (p.soldier && Math.hypot(p.soldier.x - pt.x, p.soldier.z - pt.z) < 44) { [tx, tz] = this.nav.nearestFree(pt.x + (s.id % 2 ? 4.5 : -4.5), pt.z + 7); useField = false; break; }
+        for (const p of this.players.values()) if (p.soldier && Math.hypot(p.soldier.x - pt.x, p.soldier.z - pt.z) < 44) { [tx, tz] = this.nav.nearestFree(pt.x + (s.id % 2 ? 4.5 : -4.5), pt.z + 5); useField = false; break; }
       }
       const dist = Math.hypot(tx - s.x, tz - s.z), near = s.tgt ? Math.hypot(s.tgt.x - s.x, s.tgt.z - s.z) : 99;
       if (near < 3.2) { mx = (s.x - s.tgt.x) / near; mz = (s.z - s.tgt.z) / near; sp = 3; }
@@ -233,31 +230,30 @@ export class Sim {
         if (hit) this.damageZombie(s.tgt, cls.aiDmg, { sid: s.id, dx: dx / d, dz: dz / d });
       }
     } else if (sp) { s.yaw += clamp(angDiff(s.yaw, Math.atan2(-mx, -mz)), -7 * dt, 7 * dt); s.pitch *= 0.9; }
-    else { s.yaw += clamp(angDiff(s.yaw, Math.sin(this.time * 0.3 + s.id) * 0.7), -2 * dt, 2 * dt); s.pitch *= 0.9; }
+    else { s.yaw += clamp(angDiff(s.yaw, s.face + Math.sin(this.time * 0.3 + s.id) * 0.7), -2 * dt, 2 * dt); s.pitch *= 0.9; }
   }
 
   move(e, dx, dz) {
     const stuck = this.nav.isBlocked(e.x, e.z);
     if (stuck || !this.nav.isBlocked(e.x + dx, e.z)) e.x += dx;
     if (stuck || !this.nav.isBlocked(e.x, e.z + dz)) e.z += dz;
-    e.x = clamp(e.x, -96, 96); e.z = clamp(e.z, -237, 237);
+    e.x = clamp(e.x, -LX, LX); e.z = clamp(e.z, -LZ, LZ);
   }
 
   // ---- zombies -------------------------------------------------------------------------------
   pickGoal(z) {
-    const def = this.linePoints(this.front), push = this.linePoints(this.front - 1);
-    if (!z.guard) {
-      const open = def.filter(p => p.owner !== -1);
-      if (open.length === 1 && this.rng() < 0.8) z.goal = open[0].id;
-      else z.goal = def[this.rng() < 0.65 ? this.focus : 1 - this.focus].id;
-    } else z.goal = push[this.rng() * push.length | 0].id;
+    if (!this.sideOpen(z.side)) { // its nest is gone: join the closest side still fighting
+      const open = SIDES.map((_, i) => i).filter(i => this.sideOpen(i)); if (!open.length) return;
+      z.side = open.reduce((a, b) => (z.x * SIDES[b].x / PX + z.z * SIDES[b].z / PZ > z.x * SIDES[a].x / PX + z.z * SIDES[a].z / PZ ? b : a)); z.guard = false;
+    }
+    const f = this.fronts[z.side]; z.goal = z.guard ? pushOf(z.side, f) : defOf(z.side, f);
   }
 
   spawnZombie(type, x, z, rise) {
     const T = ZTYPES[type], hp = T.hp * this.hpScale();
-    const q = { id: this.zid = (this.zid % 65000) + 1, type, x, y: groundH(x, z), z, yaw: this.rng() * 6.28, born: this.time, evo: false, burnT: 0, burnBy: null, haste: 0, hp, maxhp: hp, state: rise ? ZSTATE.RISE : ZSTATE.MOVE, st: rise ? 1.4 : 0, think: this.rng() * 0.4, tgt: null, goal: 0, guard: false, speed: T.speed * (0.85 + this.rng() * 0.35), wx: 0, wz: 0, cd: 0, dead: false, detour: 0 };
-    const guards = this.zombies.filter(o => o.guard && !o.dead).length;
-    q.guard = guards < 14 && this.rng() < 0.3;
+    const q = { id: this.zid = (this.zid % 65000) + 1, type, x, y: groundH(x, z), z, yaw: this.rng() * 6.28, born: this.time, evo: false, burnT: 0, burnBy: null, haste: 0, hp, maxhp: hp, state: rise ? ZSTATE.RISE : ZSTATE.MOVE, st: rise ? 1.4 : 0, think: this.rng() * 0.4, tgt: null, goal: 0, guard: false, speed: T.speed * (0.85 + this.rng() * 0.35), wx: 0, wz: 0, cd: 0, dead: false, detour: 0, side: sideOf(x, z) };
+    const guards = this.zombies.filter(o => o.guard && !o.dead && o.side === q.side).length;
+    q.guard = guards < 5 && this.rng() < 0.3;
     this.pickGoal(q);
     this.zombies.push(q); this.byId.set(q.id, q);
     return q;
@@ -272,29 +268,36 @@ export class Sim {
   }
 
   spawner(dt) {
-    this.surgeT -= dt; this.grace -= dt;
+    this.surgeT -= dt; this.grace.forEach((g, i) => { this.grace[i] = g - dt; });
     if (this.surgeT <= 0) {
       this.surge = !this.surge; this.surgeT = this.surge ? 28 : 48;
-      if (this.surge) { this.wave++; ZTYPES.forEach((T, i) => { if (T.from === this.wave) this.emit(null, { t: 'strain', k: i }); }); this.focus = this.rng() < 0.5 ? 0 : 1; this.emit(null, { t: 'horde', n: this.wave, at: this.linePoints(this.front)[this.focus].id }); }
+      if (this.surge) { this.wave++; ZTYPES.forEach((T, i) => { if (T.from === this.wave) this.emit(null, { t: 'strain', k: i }); }); this.pickFocus(); this.emit(null, { t: 'horde', n: this.wave, at: this.focus }); }
     }
     const n = Math.max(1, this.players.size);
-    const cap = Math.min(MAX_ZOMBIES, (30 + n * 9 + this.time / 40 + (this.surge ? 34 + this.wave * 3 : 0)) * this.diff.count);
-    if (this.zombies.length >= cap || this.grace > 0) return;
-    this.spawnAcc += dt * (this.surge ? 8 : 2.6) * (0.8 + n * 0.2) * this.diff.count;
+    const cap = Math.min(MAX_ZOMBIES, (26 + n * 13 + this.time / 40 + (this.surge ? 34 + this.wave * 3 : 0)) * this.diff.count);
+    if (this.zombies.length >= cap) return;
+    this.spawnAcc += dt * (this.surge ? 8 : 2.6) * (0.7 + n * 0.3) * this.diff.count;
     while (this.spawnAcc > 1) {
       this.spawnAcc--;
       const type = this.pickType();
-      const L = this.front - 1;
-      for (let k = 0; k < 10; k++) {
-        const close = this.rng() < 0.4; // some claw up between the lines so the fight never goes quiet
-        const zc = close ? rowZ(lineRow(L) + 1) : rowZ(lineRow(L) - 1);
-        const x = (this.rng() - 0.5) * 188, z = zc + (this.rng() - 0.5) * 44;
-        if (this.nav.isBlocked(x, z)) continue;
+      const open = SIDES.map((_, i) => i).filter(i => this.sideOpen(i) && this.grace[i] <= 0); if (!open.length) return;
+      const hot = this.focus.filter(i => open.includes(i)), siege = open.filter(i => { const p = this.points[pushOf(i, this.fronts[i])]; return p.line === 0 && p.prog > -85 && p.humans; }), side = siege.length && this.rng() < 0.4 ? siege[this.rng() * siege.length | 0] /* a nest under attack calls for help */ : this.surge && hot.length && this.rng() < 0.75 ? hot[this.rng() * hot.length | 0] : open[this.rng() * open.length | 0], S = SIDES[side], reach = REACH[this.fronts[side]];
+      for (let k = 0; k < 14; k++) {
+        const close = this.rng() < 0.35; // some claw up near the line so the fight never goes quiet
+        const d = Math.min(3.62, reach + (close ? 0.3 + this.rng() * 0.6 : 0.9 + this.rng() * 1.1)), u = (this.rng() * 2 - 1) * d * 0.96;
+        const x = (S.x ? S.x * d : u) * PX, z = (S.z ? S.z * d : u) * PZ;
+        if (this.nav.isBlocked(x, z) || held(x, z, this.fronts.map(f => REACH[f])) > -6) continue;
         if (this.soldiers.some(s => !s.dead && (Math.hypot(s.x - x, s.z - z) < 20 || (s.ctrl != null && Math.hypot(s.x - x, s.z - z) < 48 && this.world.los(s.x, s.y + 1.6, s.z, x, 1.5, z))))) continue;
-        if (this.nav.field(this.points[0].x, this.points[0].z)[this.nav.idx(x, z)] === 65535) continue; // sealed courtyard
+        if (this.nav.field(this.points[CENTER].x, this.points[CENTER].z)[this.nav.idx(x, z)] === 65535) continue; // sealed courtyard
         this.spawnZombie(type, x, z, close); break;
       }
     }
+  }
+  // Early hordes hit one side, later ones two, and in the end all of them at once.
+  pickFocus() {
+    const open = SIDES.map((_, i) => i).filter(i => this.sideOpen(i)), n = this.wave < 3 ? 1 : this.wave < 7 ? 2 : 4; this.focus = [];
+    while (this.focus.length < n && open.length) this.focus.push(open.splice(this.rng() * open.length | 0, 1)[0]);
+    this.focus.sort();
   }
 
   stepZombie(z, dt) {
@@ -321,9 +324,8 @@ export class Sim {
       z.direct = !!best && this.nav.walkable(z.x, z.z, best.x, best.z);
       // Old zombies mutate, faster where the infection has taken hold.
       if (this.mutCd <= 0 && !z.evo && this.wave > 0 && this.time - z.born > 18 && this.rng() < 0.004 * (1 + this.wave * 0.5) * (this.points[z.goal].owner === -1 ? 2.5 : 1)) { this.mutate(z); return; }
-      const g = this.points[z.goal], a = this.front, ok = z.guard ? g.line === a - 1 : g.line === a;
+      const f = this.fronts[z.side], ok = f > 0 && z.goal === (z.guard ? pushOf(z.side, f) : defOf(z.side, f));
       if (!ok) { z.guard = z.guard && this.rng() < 0.5; this.pickGoal(z); }
-      else if (!z.guard && g.owner === -1 && this.rng() < 0.06) this.pickGoal(z);
       // Anything that has not moved for a while sidesteps.
       if (z.state === ZSTATE.MOVE && Math.hypot(z.x - (z.px ?? 1e9), z.z - (z.pz ?? 1e9)) < 0.12) z.detour = 0.7;
       z.px = z.x; z.pz = z.z;
@@ -375,7 +377,7 @@ export class Sim {
   }
 
   separate() {
-    const cells = new Map(), key = (x, z) => ((x + 100) >> 1) * 512 + ((z + 240) >> 1);
+    const cells = new Map(), key = (x, z) => ((x + 200) >> 1) * 512 + ((z + 200) >> 1);
     for (const z of this.zombies) { const k = key(z.x, z.z); const c = cells.get(k); if (c) c.push(z); else cells.set(k, [z]); }
     for (const a of this.zombies) {
       if (a.state === ZSTATE.RISE || a.state === ZSTATE.LEAP || a.y > 4) continue;
@@ -391,12 +393,13 @@ export class Sim {
 
   // ---- the front line ------------------------------------------------------------------------
   stepPoints(dt) {
+    const live = new Set(); this.fronts.forEach((f, i) => { if (f) live.add(defOf(i, f)).add(pushOf(i, f)); });
     for (const p of this.points) {
       p.humans = 0; p.zombies = 0; let zw = 0, pw = 0;
       for (const s of this.soldiers) if (!s.dead && s.y < 4.5 && Math.hypot(s.x - p.x, s.z - p.z) < POINT_RADIUS) { p.humans++; pw += s.ctrl != null ? 3 : 1; }
       for (const z of this.zombies) if (z.y < 4 && Math.hypot(z.x - p.x, z.z - p.z) < POINT_RADIUS) { p.zombies++; zw += ZTYPES[z.type].weight; }
-      if (p.line !== this.front && p.line !== this.front - 1) continue;
-      let v = pw - zw * 0.42;
+      if (!live.has(p.id)) continue;
+      let v = pw - zw * 0.42; if (p.line === 0 && v > 0) v *= 0.65; // nests take longer to burn out
       if (!p.humans && !p.zombies) v = p.owner * 0.8;
       v = clamp(v, -4.5, 4.5) * 1.35 * dt;
       p.prog = clamp(p.prog + v, -100, 100);
@@ -407,24 +410,20 @@ export class Sim {
         if (p.owner === 1) for (const q of this.players.values()) if (q.soldier && Math.hypot(q.soldier.x - p.x, q.soldier.z - p.z) < POINT_RADIUS + 6) { q.supply = Math.min(999, q.supply + 100); q.caps++; }
       }
     }
-    if (this.linePoints(this.front).every(p => p.owner === -1)) {
-      const l = this.front; this.lost += Math.round(this.pop[l]); this.pop[l] = 0; this.front++;
-      this.shift(-1, l);
-      if (this.front >= LINES.length) this.finish('fallen');
-    } else if (this.linePoints(this.front - 1).every(p => p.owner === 1)) {
-      const l = --this.front; this.pop[l] += this.trapped[l]; this.trapped[l] = 0;
-      if (l === 0) this.finish('victory'); else this.shift(1, l);
+    for (let i = 0; i < SIDES.length; i++) {
+      const f = this.fronts[i]; if (!f) continue; const d = this.points[defOf(i, f)], p = this.points[pushOf(i, f)];
+      if (d.owner === -1) {
+        this.lost += this.pop[d.id]; this.pop[d.id] = 0; if (d.id === CENTER) { this.finish('fallen'); return; }
+        this.fronts[i]++; this.shift(-1, i, d.id);
+      } else if (p.owner === 1) { this.fronts[i]--; if (this.fronts.every(q => q === 0)) { this.finish('victory'); return; } this.shift(1, i, p.id); }
     }
   }
-  shift(dir, line) {
-    this.grace = dir > 0 ? 9 : 5;
-    if (this.front < LINES.length) {
-      this.assignPosts();
-      for (const p of this.linePoints(this.front)) { if (dir < 0) { p.owner = 1; p.prog = 100; } }
-      for (const p of this.linePoints(this.front - 1)) if (dir > 0) { p.owner = -1; p.prog = -100; }
-      for (const z of this.zombies) { z.guard = false; this.pickGoal(z); }
-    }
-    this.emit(null, { t: 'front', f: this.front, d: dir, l: line });
+  // A side fell back (dir -1) or pushed out (dir 1) past point pt.
+  shift(dir, side, pt) {
+    this.grace[side] = dir > 0 ? 10 : 7; const f = this.fronts[side];
+    if (f) { const d = this.points[defOf(side, f)], p = this.points[pushOf(side, f)]; if (dir < 0 && d.id !== CENTER) { d.owner = 1; d.prog = 100; } if (dir > 0) { p.owner = -1; p.prog = -100; } }
+    this.assignPosts(); for (const z of this.zombies) if (z.side === side) { z.guard = false; this.pickGoal(z); }
+    this.emit(null, { t: 'front', s: side, f, d: dir, at: pt });
   }
   finish(how) {
     if (how !== 'fallen') { this.saved += this.pop.reduce((a, b) => a + b, 0); this.pop.fill(0); } else { this.lost += this.pop.reduce((a, b) => a + b, 0); this.pop.fill(0); }
@@ -433,18 +432,15 @@ export class Sim {
   }
 
   evacuate(dt) {
-    // Civilians leave from the front backwards. A contested district loses people instead.
-    for (let l = this.front; l < LINES.length; l++) {
-      const lostPts = this.linePoints(l).filter(p => p.owner === -1).length;
-      if (lostPts && this.pop[l] > 0) { const d = Math.min(this.pop[l], 45 * dt); this.pop[l] -= d; this.lost += d; }
-    }
+    // Helicopters lift people out of the center, outer districts first. Overrun districts lose people instead.
+    for (let i = 0; i < SIDES.length; i++) { const id = defOf(i, this.fronts[i]), p = this.points[id]; if (p && p.prog < 55 && p.zombies && this.pop[id] > 0) { const d = Math.min(this.pop[id], 30 * dt); this.pop[id] -= d; this.lost += d; } }
     let rate = 82 * dt;
-    for (let l = this.front; l < LINES.length && rate > 0; l++) { const d = Math.min(this.pop[l], rate); this.pop[l] -= d; this.saved += d; rate -= d; }
+    for (let l = 1; l <= 3 && rate > 1e-6; l++) { const ids = POINTS.map((_, i) => i).filter(i => POINTS[i].line === l && this.pop[i] > 0); for (const i of ids) { const d = Math.min(this.pop[i], rate / ids.length); this.pop[i] -= d; this.saved += d; } if (ids.length) rate = 0; }
     if (this.pop.reduce((a, b) => a + b, 0) <= 0.5) this.finish('evacuated');
   }
 
   sendMeta() {
-    this.emit(null, { t: 'meta', pop: this.pop.map(Math.round), saved: Math.round(this.saved), lost: Math.round(this.lost), surge: this.surge, st: Math.round(this.surgeT), wave: this.wave, pl: [...this.players.values()].map(p => ({ id: p.id, i: p.idx, n: p.name, s: p.soldier ? p.soldier.id : -1, k: p.kills, d: p.deaths, c: p.caps, u: Math.round(p.supply) })) });
+    this.emit(null, { t: 'meta', pop: this.pop.map(Math.round), focus: this.surge ? this.focus : [], saved: Math.round(this.saved), lost: Math.round(this.lost), surge: this.surge, st: Math.round(this.surgeT), wave: this.wave, pl: [...this.players.values()].map(p => ({ id: p.id, i: p.idx, n: p.name, s: p.soldier ? p.soldier.id : -1, k: p.kills, d: p.deaths, c: p.caps, u: Math.round(p.supply) })) });
   }
 
   step(dt = TICK) {

@@ -1,5 +1,5 @@
 // Fast arcade movement: strafe acceleration, bunny hops, slide boosts, step-up. Client side, no lag.
-import { groundH } from '../shared/layout.js';
+import { groundH, BOUND_X, BOUND_Z } from '../shared/layout.js';
 import { clamp } from '../shared/config.js';
 
 const HALF = 0.34, STAND = 1.78, DUCK = 1.12, STEP = 0.55;
@@ -38,7 +38,7 @@ export class Mover {
       if (ny <= top) { ny = top; if (!was) { this.land = clamp(-this.vy / 16, 0, 1); if (this.vy < -5) ev('land'); } this.vy = 0; this.ground = true; }
       else if (was && ny - top < 0.32) { ny = top; this.vy = 0; this.ground = true; } // stick to kerbs going down
     } else if (this.hits(this.x, ny, this.z, this.h)) { this.vy = 0; ny = this.y; }
-    this.y = ny; this.x = clamp(this.x, -96.4, 96.4); this.z = clamp(this.z, -237.4, 237.4);
+    this.y = ny; this.x = clamp(this.x, 0.6 - BOUND_X, BOUND_X - 0.6); this.z = clamp(this.z, 0.6 - BOUND_Z, BOUND_Z - 0.6);
     this.eye += ((low ? 0.98 : 1.62) - this.eye) * Math.min(1, dt * 14);
     if (this.ground && this.slide <= 0 && s2 > 1.5) { this.walk += s2 * dt; if (this.walk > 2.5) { this.walk = 0; ev('step'); } }
   }
