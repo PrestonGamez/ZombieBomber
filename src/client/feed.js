@@ -1,5 +1,6 @@
 // The drone's video feed: a low resolution analog picture with a wide lens, static, and flight numbers burned in.
 import * as THREE from 'three';
+import { GLYPHS } from '../shared/font.js';
 
 // FEED: change these to restyle the picture.
 export const FEED = {
@@ -9,11 +10,6 @@ export const FEED = {
   grain: 0.09,    // static when the signal is perfect
   scan: 0.16,     // how dark the gaps between lines are
 };
-
-// 5 by 7 letters, one byte per column, top bit first.
-const GLYPHS = Object.fromEntries(('0 3E5149453E,1 00427F4000,2 4261514946,3 2141454B31,4 1814127F10,5 2745454539,6 3C4A494930,7 0171090503,8 3649494936,9 064949291E,A 7E1111117E,B 7F49494936,C 3E41414122,D 7F4141221C,E 7F49494941,F 7F09090901,G 3E4149497A,H 7F0808087F,'
-  + 'I 00417F4100,J 2040413F01,K 7F08142241,L 7F40404040,M 7F020C027F,N 7F0408107F,O 3E4141413E,P 7F09090906,Q 3E4151215E,R 7F09192946,S 4649494931,T 01017F0101,U 3F4040403F,V 1F2040201F,W 3F4038403F,X 6314081463,Y 0708700807,Z 6151494543,. 0060600000,: 0036360000,% 2313086462,/ 2010080402,- 0808080808')
-  .split(',').map(s => [s[0], s.slice(2).match(/../g).map(h => parseInt(h, 16))]));
 
 const FRAG = /* glsl */`
   varying vec2 vUv; uniform sampler2D t, osd; uniform vec2 res; uniform float time, noise, cut;

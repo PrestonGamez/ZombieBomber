@@ -4,8 +4,8 @@ import { POWERS, STRIKES, GEAR_LABEL } from '../shared/config.js';
 const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const REACH = 46; // how far the thumb travels for full speed
 // What the round buttons do while you fly. Buttons left out are hidden.
-const AIR = { a10: { fire: 'Cannon', aim: 'Missile', jump: 'Faster', duck: 'Slower' }, cruise: { fire: 'Detonate' }, gunship: { fire: 'Fire', aim: 'Next gun', duck: 'Zoom' }, drone: { fire: 'Drop', aim: 'Ram', jump: 'Up', duck: 'Down', reload: 'Return' } };
-const HELP = { a10: 'Left stick steers. Hold Cannon, tap Missile.', cruise: 'Left stick steers into the horde.', gunship: 'Drag to aim. Left stick moves the orbit.', drone: 'Drag to look, left stick flies. The ring shows where a grenade lands.' };
+const AIR = { f35: { fire: 'Bomb', jump: 'Faster', duck: 'Slower' }, cruise: { fire: 'Detonate' }, gunship: { fire: 'Fire', aim: 'Next gun', duck: 'Zoom' }, drone: { fire: 'Drop', aim: 'Ram', jump: 'Up', duck: 'Down', reload: 'Return' } };
+const HELP = { f35: 'Left stick steers. Bomb drops on the red target.', cruise: 'Left stick steers into the horde.', gunship: 'Drag to aim. Left stick moves the orbit.', drone: 'Drag to look, left stick flies. The ring shows where a grenade lands.' };
 
 export class Touch {
   constructor(game) {

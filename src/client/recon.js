@@ -1,6 +1,6 @@
 // The recon map, north up: black city, electric blue edges, survey lines through every objective.
 // Blue dots are people, green marks are zombies, and each strain has its own mark.
-import { POINTS, SIDES, ZTYPES, CLASSES, PX, PZ, clamp } from '../shared/config.js';
+import { SIDES, POINTS, ZTYPES, CLASSES, PX, PZ, clamp } from '../shared/config.js';
 import { BOUND_X as BX, BOUND_Z as BZ } from '../shared/layout.js';
 import { PLAYER_COLORS } from './actors.js';
 
@@ -15,6 +15,7 @@ export class Recon {
     canvas.addEventListener('pointerdown', e => { this.mouse = [e.clientX, e.clientY]; if (e.pointerType !== 'mouse') { const was = this.tap; this.tap = null; this.pick(44); this.select(this.hover < 0 ? was ?? -1 : this.hover); return; } this.tap = null; this.pick(); if (this.hover >= 0) this.on.pick(this.hover); });
     this.mini = this.paint(BX * 3, BZ * 3, true, 1.5);
   }
+  setMap(layout) { this.L = layout; this.mini = this.paint(BX * 3, BZ * 3, true, 1.5); if (this.open) this.resize(); }
   show(v) { this.open = v; this.c.style.display = v ? 'block' : 'none'; if (v) { this.intro = 0; this.resize(); } }
   resize() {
     const d = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight; this.c.width = W * d; this.c.height = H * d; this.d = d; this.W = W; this.H = H;
@@ -91,11 +92,12 @@ export class Recon {
     g.save(); g.strokeStyle = '#fff'; g.shadowColor = GR; g.shadowBlur = 14; g.lineWidth = 2; g.setLineDash([10, 6]); g.lineDashOffset = -t * 14; g.stroke(loop); g.restore();
     const hot = view.meta?.focus || []; g.font = '11px Michroma'; g.textAlign = 'center'; SIDES.forEach((S, i) => { const [x, y] = this.px(S.x * BX, S.z * BZ), on = hot.includes(i), safe = !view.fronts[i]; g.save(); g.translate(x + S.x * 16, y + S.z * 13 + (S.z ? 4 : 0)); if (S.x) g.rotate(S.x * Math.PI / 2); g.fillStyle = on ? GR : safe ? BL : 'rgba(190,215,235,.7)'; g.globalAlpha = on ? 0.65 + 0.35 * Math.sin(t * 6) : 1; g.fillText(S.name.toUpperCase() + (on ? ', HORDE' : safe ? ', SAFE' : ''), 0, 0); g.restore(); });
     // Objectives
+    const put = []; // names already on the map, so two never land on each other
     view.points.forEach((p, i) => {
-      const P = POINTS[i], act = !!view.role[i], [x, y] = this.px(this.L.points[i].x, this.L.points[i].z), hum = p.prog > 0, col = hum ? BL : GR, r = 11 * this.k, sm = this.k < 1.6, tiny = this.k < 1.2; if (act) this.burst(g, x, y, 34, col, t + i);
+      const P = this.L.points[i], act = !!view.role[i], [x, y] = this.px(this.L.points[i].x, this.L.points[i].z), hum = p.prog > 0, col = hum ? BL : GR, r = 11 * this.k, sm = this.k < 1.6, tiny = this.k < 1.2; if (act) this.burst(g, x, y, 34, col, t + i);
       g.strokeStyle = col; g.lineWidth = act ? 2.4 : 1.2; g.globalAlpha = act ? 1 : 0.4; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.globalAlpha *= 0.3; g.stroke(); g.globalAlpha = act ? 1 : 0.4; g.beginPath(); g.arc(x, y, r, -1.57, -1.57 + Math.abs(p.prog) / 100 * 6.283); g.stroke();
       if (p.humans && p.zombies && act) { g.globalAlpha = 0.4 + 0.4 * Math.sin(t * 9); g.beginPath(); g.arc(x, y, r + 5, 0, 6.3); g.stroke(); }
-      g.globalAlpha = act ? 1 : 0.5; g.font = `${act ? sm ? 8 : 10.5 : sm ? 7 : 9}px Michroma`; g.textAlign = 'center'; g.fillStyle = hum ? '#9fd4ff' : '#a6ff8c'; g.shadowColor = '#000'; g.shadowBlur = 5; if (act || !sm) { const hw = g.measureText(P.name).width * 0.62 + 4; g.fillText(P.name.toUpperCase(), clamp(x, lx + hw, lx + lw - hw), y - r - 6); } if (act && !tiny) { g.font = `700 ${sm ? 11 : 13}px Rajdhani`; g.fillStyle = '#e6f2ff'; g.fillText(view.role[i] === 'def' ? (hum ? 'Defend' : 'Retake') : 'Push', x, y + r + 13); } g.shadowBlur = 0; g.globalAlpha = 1;
+      g.globalAlpha = act ? 1 : 0.5; g.font = `${act ? sm ? 8 : 10.5 : sm ? 7 : 9}px Michroma`; g.textAlign = 'center'; g.fillStyle = hum ? '#9fd4ff' : '#a6ff8c'; g.shadowColor = '#000'; g.shadowBlur = 5; if (act || !sm) { const hw = g.measureText(P.name).width * 0.62 + 4; const tx = clamp(x, lx + hw, lx + lw - hw); const ty = [y - r - 6, y + r + (act && !tiny ? 26 : 13)].find(v => !put.some(q => Math.abs(q[0] - tx) < q[2] + hw && Math.abs(q[1] - v) < 14)) ?? (act ? y - r - 6 : -99); put.push([tx, ty, hw]); g.fillText(P.name.toUpperCase(), tx, ty); } if (act && !tiny) { g.font = `700 ${sm ? 11 : 13}px Rajdhani`; g.fillStyle = '#e6f2ff'; g.fillText(view.role[i] === 'def' ? (hum ? 'Defend' : 'Retake') : 'Push', x, y + r + 13); } g.shadowBlur = 0; g.globalAlpha = 1;
     });
     for (const z of view.zombies.values()) { const [x, y] = this.px(z.x, z.z); this.mark(g, x, y, z, t); }
     // People
@@ -103,6 +105,7 @@ export class Recon {
       if (s.hp <= 0) continue; const [x, y] = this.px(s.x, s.z), pl = s.ctrl >= 0, hv = s.id === this.hover, mine = me === s.id, R = (hv ? 26 : pl ? 20 : 15) + Math.sin(t * 3 + s.id) * 1.6;
       g.globalCompositeOperation = 'lighter'; g.drawImage(pl ? this.pc[s.ctrl % 6] : this.gb, x - R, y - R, R * 2, R * 2); g.globalCompositeOperation = 'source-over';
       g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, pl ? 3.8 : 3, 0, 6.3); g.fill(); g.strokeStyle = pl ? css(PLAYER_COLORS[s.ctrl % 6]) : BL; g.lineWidth = 1.6; g.beginPath(); g.arc(x, y, pl ? 7 : 5.6, 0, 6.3); g.stroke();
+      if (s.fresh > 0) { const w = (t * 0.9 + s.id * 0.4) % 1; g.strokeStyle = '#fff'; g.globalAlpha = (1 - w) * Math.min(1, s.fresh); g.beginPath(); g.arc(x, y, 7 + w * 22, 0, 6.3); g.stroke(); g.globalAlpha = 1; } // just landed
       if (s.hp < 0.45) { g.strokeStyle = '#ff5a4a'; g.beginPath(); g.arc(x, y, 9, -1.57, -1.57 + s.hp * 6.28); g.stroke(); }
       if (pl) { g.font = '700 13px Rajdhani'; g.textAlign = 'center'; g.fillStyle = css(PLAYER_COLORS[s.ctrl % 6]); g.fillText(mine ? 'You' : view.name(s.ctrl), x, y - 13); }
     }

@@ -1,40 +1,53 @@
-// Everything you fly yourself: A-10, cruise missile, AC-130 and the drone from your pack. The pilot's client flies; the host checks ammo and deals damage.
+// Everything you fly yourself: F-35, cruise missile, AC-130 and the drone from your pack. The pilot's client flies; the host checks ammo and deals damage.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three';
 import { POWERS, BLASTS, clamp, lerp } from '../shared/config.js';
-import { cbox, ccyl } from './city.js';
+import { cbox, ccyl, paint } from './city.js';
 import { patch, U } from './gfx.js';
 import { Feed } from './feed.js';
 import { BOUND_X, BOUND_Z, groundH } from '../shared/layout.js';
 
 const X = Math.PI / 2, flat = a => mergeGeometries(a.map(g => { const h = g.index ? g.toNonIndexed() : g; if (h.attributes.uv) h.deleteAttribute('uv'); return h; }));
 const GR = 0x6d7a86, D = 0x2a3038, L = 0x98a5b0;
-function a10() { // nose toward -z, 16 m long, 17 m span
+// Flat panel cut from an outline. pts are [x, z] seen from above, or [z, y] seen from the side when up is set.
+function panel(pts, thick, hex, up = false) { const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([a, b]) => new THREE.Vector2(a, b))), { depth: thick, bevelEnabled: false }); g.translate(0, 0, -thick / 2); if (up) g.rotateY(-X); else g.rotateX(X); return paint(g, hex); }
+// Body through a row of six-sided cross sections: [z, half width, top, bottom, how much narrower the top and bottom are].
+function hull(rows, hex) {
+  const p = [], ring = ([z, w, t, b, k]) => [[-w, 0], [-w * k, t], [w * k, t], [w, 0], [w * k, b], [-w * k, b]].map(([x, y]) => [x, y, z]);
+  for (let i = 0; i + 1 < rows.length; i++) { const A = ring(rows[i]), B = ring(rows[i + 1]); for (let j = 0; j < 6; j++) { const n = (j + 1) % 6; p.push(...A[j], ...B[j], ...B[n], ...A[j], ...B[n], ...A[n]); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(p.length / 3 * 2), 2)); g.computeVertexNormals(); return paint(g, hex);
+}
+function f35() { // nose toward -z, 15.7 m long, 10.7 m span
+  const B = 0x5f6a75, E = 0x78848f, glass = new THREE.SphereGeometry(1, 14, 10).scale(0.5, 0.52, 1.65).translate(0, 0.52, -4.35), both = f => [1, -1].flatMap(f);
   return flat([
-    ccyl(0.75, 0.62, 7, 14, GR, 0, 0, -1.4, X), ccyl(0.62, 0.3, 3, 14, GR, 0, 0.02, -6.35, -X), ccyl(0.3, 0.75, 5.2, 14, GR, 0, 0.1, 4.6, -X), cbox(1.0, 0.8, 2.3, D, 0, 0.72, -4.1, 0.04), cbox(0.8, 0.5, 1.7, 0x2c5f8c, 0, 0.98, -4.2, 0.06),
-    ccyl(0.16, 0.16, 1.1, 10, D, 0, -0.42, -7.9, X), ...[0, 1, 2, 3, 4, 5, 6].map(i => ccyl(0.034, 0.034, 0.5, 6, 0x111418, Math.cos(i * 0.9) * 0.1, -0.42 + Math.sin(i * 0.9) * 0.1, -8.6, X)),
-    cbox(17, 0.2, 2.3, GR, 0, -0.35, -0.4), cbox(17.1, 0.06, 0.5, L, 0, -0.35, 0.8), cbox(0.7, 0.6, 2.6, GR, 2.7, -0.55, -0.4), cbox(0.7, 0.6, 2.6, GR, -2.7, -0.55, -0.4),
-    ...[-1, 1].flatMap(s => [ccyl(0.82, 0.74, 3, 16, GR, s * 1.55, 1.25, 2.6, X), ccyl(0.68, 0.68, 0.1, 16, D, s * 1.55, 1.25, 1.1, X), ccyl(0.5, 0.5, 0.1, 16, 0x0c0e10, s * 1.55, 1.25, 4.12, X), cbox(0.9, 0.3, 1.4, GR, s * 0.9, 0.85, 2.6, 0, 0, s * 0.5), cbox(0.16, 2.6, 1.5, GR, s * 2.9, 1.0, 7.2), ccyl(0.13, 0.13, 2.4, 8, L, s * 4.4, -0.75, -0.7, X), ccyl(0.13, 0.13, 2.4, 8, L, s * 5.6, -0.75, -0.7, X), ccyl(0.2, 0.2, 1.8, 8, D, s * 3.6, -0.8, -0.5, X)]),
-    cbox(5.9, 0.14, 1.5, GR, 0, 0.35, 7.3), cbox(1.0, 0.2, 0.05, 0xffffff, 0, -0.05, -7.6),
+    hull([[-8, 0.03, 0.02, -0.03, 0.5], [-6.9, 0.42, 0.3, -0.24, 0.55], [-5.2, 0.86, 0.52, -0.46, 0.55], [-3.2, 1.35, 0.66, -0.62, 0.6], [-1.6, 1.85, 0.78, -0.72, 0.68], [1.6, 1.9, 0.76, -0.76, 0.68], [4.2, 1.5, 0.62, -0.62, 0.62], [6.1, 0.86, 0.5, -0.46, 0.7]], B), paint(glass, 0x4a3a16),
+    ccyl(0.62, 0.7, 1.5, 14, D, 0, 0, 6.7, X), ccyl(0.46, 0.46, 0.06, 14, 0xffa860, 0, 0, 7.46, X), cbox(1.0, 0.03, 3.4, D, 0, -0.75, 0.2), cbox(0.05, 0.04, 3.5, E, 0, -0.78, 0.2),
+    ...both(s => [
+      panel([[1.5 * s, -2.1], [5.35 * s, 1.75], [5.35 * s, 2.6], [1.5 * s, 3.7]], 0.16, B), panel([[1.5 * s, -2.25], [5.4 * s, 1.65], [5.35 * s, 1.9], [1.5 * s, -1.9]], 0.18, E), panel([[1.0 * s, 4.9], [3.35 * s, 6.5], [3.35 * s, 7.3], [1.0 * s, 7.6]], 0.12, B),
+      panel([[3.3, 0], [5.3, 2.35], [6.4, 2.35], [6.3, 0]], 0.13, B, true).rotateZ(-0.44 * s).translate(1.25 * s, 0.4, 0), cbox(0.62, 0.72, 0.5, 0x0c0f12, 1.42 * s, 0.02, -2.75, 0, 0.35 * s), cbox(0.06, 0.05, 0.5, s > 0 ? 0x30ff60 : 0xff3020, 5.36 * s, 0, 2.1),
+      cbox(0.5, 0.02, 0.5, 0x8fb4d8, 3.4 * s, 0.1, 1.1),
+    ]),
   ]);
 }
 function gunship() { return flat([ccyl(2.1, 2.1, 17, 16, GR, 0, 0, 0, X), ccyl(0.9, 2.1, 4, 16, GR, 0, -0.1, -10.4, -X), ccyl(2.1, 0.5, 9, 16, GR, 0, 0.7, 12.6, X), cbox(40, 0.4, 3.4, GR, 0, 1.9, -1.5), cbox(15, 0.25, 2.4, GR, 0, 2, 15.4), cbox(0.35, 6.5, 3.6, GR, 0, 5, 15.2), ...[-13, -6.5, 6.5, 13].flatMap(x => [ccyl(0.75, 0.6, 4, 12, D, x, 1.6, -3.4, X), cbox(4.6, 0.2, 0.1, 0x111111, x, 1.6, -5.6, 0, 0, x)])]); }
 function missile() { return flat([ccyl(0.28, 0.28, 3.6, 12, L, 0, 0, 0, X), ccyl(0.02, 0.28, 0.8, 12, D, 0, 0, -2.2, -X), cbox(2.4, 0.05, 0.7, GR, 0, 0, 0.3), cbox(1.0, 0.05, 0.4, GR, 0, 0, 1.6), cbox(0.05, 1.0, 0.4, GR, 0, 0, 1.6), cbox(0.3, 0.02, 0.4, 0x2f9dff, 0, 0.28, -0.4)]); }
-function agm() { return flat([ccyl(0.15, 0.15, 2.3, 10, L, 0, 0, 0, X), ccyl(0.02, 0.15, 0.4, 10, D, 0, 0, -1.35, -X), cbox(0.7, 0.03, 0.4, GR, 0, 0, 0.8), cbox(0.03, 0.7, 0.4, GR, 0, 0, 0.8)]); }
+function jdam() { return flat([ccyl(0.23, 0.23, 1.7, 12, 0x5b6148, 0, 0, 0, X), ccyl(0.03, 0.23, 0.6, 12, 0x5b6148, 0, 0, -1.15, -X), ccyl(0.235, 0.235, 0.1, 12, 0xd8b43a, 0, 0, -0.6, X), ccyl(0.23, 0.16, 0.5, 12, D, 0, 0, 1.1, -X), ...[0.785, -0.785].map(a => cbox(1.05, 0.04, 0.42, D, 0, 0, 1.15, 0, 0, a)), cbox(0.62, 0.05, 0.9, D, 0, 0, 0.1)]); }
 
 const WATCH = { cruise: 5, drone: 3 }; // seconds to watch it land
 // SLOW: the slow motion after a cruise missile. It starts once the bodies are in the air. Fire keeps a bit more speed so it clears the view.
 const SLOW = { after: 0.45, last: 1, speed: 0.14, back: 0.6, fire: 0.4 };
 const CUT = 0.45; // seconds of static when the drone hits
 const FRESH = 7; // seconds the drone's keys stay on screen
+// JET: how the F-35 flies. Speeds in meters a second, reach is how far ahead of the jet the target can go.
+const JET = { slow: 24, cruise: 38, fast: 60, turn: 1.05, low: 52, level: 66, high: 105, look: 0.82, reach: [22, 120], gap: 0.4 };
 const RANGE = 120, CEILING = 42; // how far the drone can go from you, and how high
 const f3 = v => [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)];
 
 export class Powers {
   constructor(game) {
     this.g = game; this.mat = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.35, flatShading: false }));
-    this.geo = { a10: a10(), gunship: gunship(), cruise: missile(), agm: agm() };
-    this.crafts = new Map(); this.rockets = []; this.active = null; this.slow = 1; this.feed = new Feed(); this.pos = new THREE.Vector3(); this.fwd = new THREE.Vector3(); this.q = new THREE.Quaternion(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); this.v = new THREE.Vector3();
+    this.geo = { f35: f35(), gunship: gunship(), cruise: missile(), jdam: jdam() };
+    this.crafts = new Map(); this.bombs = []; this.active = null; this.slow = 1; this.feed = new Feed(); this.pos = new THREE.Vector3(); this.fwd = new THREE.Vector3(); this.q = new THREE.Quaternion(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); this.v = new THREE.Vector3();
   }
   craft(id, k) { let c = this.crafts.get(id); if (!c || c.k !== k) { if (c) this.g.gfx.scene.remove(c.mesh); let mesh; if (k === 'drone') mesh = this.g.gear.drone(); else { mesh = new THREE.Mesh(this.geo[k], this.mat); mesh.castShadow = true; mesh.frustumCulled = false; this.g.gfx.scene.add(mesh); } c = { k, mesh, to: null, seen: 0 }; this.crafts.set(id, c); } return c; }
   drop(id) { const c = this.crafts.get(id); if (c) { this.g.gfx.scene.remove(c.mesh); this.crafts.delete(id); } }
@@ -45,8 +58,8 @@ export class Powers {
 
   begin(k, sx, sz, yaw = 0) {
     if (!POWERS[k]) return; const P = POWERS[k], back = d => [sx + Math.sin(yaw) * d, sz + Math.cos(yaw) * d];
-    this.active = { k, t: P.time, ammo: { ...P.ammo }, cool: {}, queue: [], sendT: 0, airT: 0, gun: 0, trauma: 0, speed: k === 'a10' ? 58 : 46, ending: 0 };
-    if (k === 'a10') { const [x, z] = back(160); this.pos.set(x, 78, z); this.yaw = yaw; this.pitch = -0.12; this.roll = 0; }
+    this.active = { k, t: P.time, ammo: { ...P.ammo }, cool: {}, queue: [], sendT: 0, airT: 0, gun: 0, trauma: 0, speed: k === 'f35' ? JET.cruise : 46, ending: 0 };
+    if (k === 'f35') { const [x, z] = back(120); this.pos.set(x, JET.level + 8, z); this.yaw = yaw; this.pitch = 0; this.roll = 0; Object.assign(this.active, { falling: 0, watch: 0 }); }
     else if (k === 'cruise') { const [x, z] = back(115); this.pos.set(x, 105, z); this.yaw = yaw; this.pitch = -0.42; this.roll = 0; }
     else if (k === 'drone') { // lifts off from beside your head
       const m = this.g.mover, W = this.g.world; let y = m.y + 2.3; while (y > m.y + 1 && W.overlaps(sx - 0.4, m.y + 1, sz - 0.4, sx + 0.4, y + 0.3, sz + 0.4)) y -= 0.2; this.pos.set(sx, y, sz); this.yaw = yaw; this.pitch = -0.2; this.roll = 0; Object.assign(this.active, { home: this.pos.clone(), v: new THREE.Vector3(0, 1.5, 0), falling: 0, out: 0, far: 0, tilt: new THREE.Vector2(), weak: 0.6, glitch: 0, blocked: 0, lookT: 0 }); this.aimPitch = -0.25; this.feed.cut = 1; this.g.gfx.feed = this.feed; this.g.sound.play('whoosh'); return;
@@ -55,60 +68,75 @@ export class Powers {
   }
   // Calls the drone back. Waits for grenades that are still falling.
   home() { const A = this.active; if (A?.k === 'drone' && !A.ending) A.leave = true; }
-  end(tell = true) { if (!this.active) return; this.flush(); this.g.sound.hum(0); this.g.gfx.feed = null; this.slow = 1; this.g.view.lag = 0; if (this.land) this.land.visible = false; if (tell) this.g.send({ t: 'powerEnd' }); this.active = null; this.drop('me'); this.g.powerDone(); }
+  end(tell = true) { if (!this.active) return; this.flush(); this.g.sound.hum(0); this.g.gfx.feed = null; this.slow = 1; this.g.view.lag = 0; if (this.land) this.land.visible = false; if (this.target) this.target.visible = false; if (tell) this.g.send({ t: 'powerEnd' }); this.active = null; this.drop('me'); this.g.powerDone(); }
   queue(k, p) { this.active.queue.push([k, f3(p)]); }
   flush() { const A = this.active; if (!A || !A.queue.length) return; const by = {}; for (const [k, p] of A.queue) (by[k] ||= []).push(p); for (const k in by) for (let i = 0; i < by[k].length; i += 12) this.g.send({ t: 'boom', k, a: by[k].slice(i, i + 12) }); A.queue = []; }
   cast(o, d, max = 900) { const h = this.g.world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, max); return h.any ? new THREE.Vector3().copy(o).addScaledVector(d, h.t) : null; }
 
   update(dt, inp) {
     const A = this.active, cam = this.g.gfx.camera, S = this.g.sound; A.t -= dt; for (const k in A.cool) A.cool[k] -= dt; A.trauma *= Math.exp(-dt * 9);
-    if (A.k === 'gunship') this.flyGunship(dt, inp, A, cam, S); else if (A.k === 'drone') this.flyDrone(dt, inp, A, cam, S); else this.flyWing(dt, inp, A, cam, S);
+    if (A.k === 'gunship') this.flyGunship(dt, inp, A, cam, S); else if (A.k === 'f35') this.flyJet(dt, inp, A, cam, S); else if (A.k === 'drone') this.flyDrone(dt, inp, A, cam, S); else this.flyWing(dt, inp, A, cam, S);
     if (!this.active) return;
     A.sendT -= dt; if (A.sendT <= 0) { A.sendT = 0.1; this.flush(); }
     A.airT -= dt; if (A.airT <= 0 && !A.ending) { A.airT = 0.066; this.g.send({ t: 'air', a: [+this.pos.x.toFixed(1), +this.pos.y.toFixed(1), +this.pos.z.toFixed(1), +this.yaw.toFixed(2), +this.pitch.toFixed(2), +(this.roll || 0).toFixed(2)] }); }
-    if (A.t <= 0 && !A.ending) { if (A.k === 'drone') A.leave = true; else this.end(); }
+    if (A.t <= 0 && !A.ending) { if (A.k === 'drone' || A.k === 'f35') A.leave = true; else this.end(); }
   }
 
   flyWing(dt, inp, A, cam, S) {
-    const jet = A.k === 'a10', rate = jet ? 1.15 : 1.35, sens = 0.0016;
+    const rate = 1.35, sens = 0.0016;
     A.sx = clamp((A.sx || 0) + inp.dx * sens * 2.2, -1, 1); A.sy = clamp((A.sy || 0) + inp.dy * sens * 2.2, -1, 1); // virtual stick, springs back
-    const back = Math.exp(-dt * (jet ? 1.7 : 2.4)); A.sx *= back; A.sy *= back;
+    const back = Math.exp(-dt * 2.4); A.sx *= back; A.sy *= back;
     const kx = clamp(A.sx + inp.r * 0.8, -1, 1), ky = clamp(A.sy + (inp.p || 0) * 0.8, -1, 1);
     A.tx = lerp(A.tx || 0, kx, 1 - Math.exp(-dt * 6)); A.ty = lerp(A.ty || 0, ky, 1 - Math.exp(-dt * 6));
-    this.yaw -= A.tx * rate * dt; this.pitch = clamp(this.pitch - A.ty * rate * 0.85 * dt, -1.35, 0.8); this.roll = lerp(this.roll, -A.tx * (jet ? 1.05 : 0.6), 1 - Math.exp(-dt * 5));
-    if (jet) A.speed = clamp(A.speed + inp.f * 34 * dt, 42, 92); else A.speed = Math.min(74, A.speed + dt * 9);
-    if (jet) { // auto-level near the deck, stay over the city
-      const out = Math.max(0, Math.abs(this.pos.x) - BOUND_X, Math.abs(this.pos.z) - BOUND_Z), min = lerp(28, 125, clamp(out / 60, 0, 1));
-      if (this.pos.y < min + 12) this.pitch += (clamp((min + 12 - this.pos.y) / 12, 0, 1.4) * 0.75 - Math.min(0, this.pitch)) * dt * 3.2; if (this.pos.y > 165) this.pitch -= dt * 0.8;
-      if (out > 130) { const want = Math.atan2(this.pos.x, this.pos.z), d = ((want - this.yaw + Math.PI) % 6.283 + 6.283) % 6.283 - Math.PI; this.yaw += clamp(d, -1, 1) * dt * 1.6; }
-      this.pos.y = Math.max(this.pos.y, min * 0.85);
-    }
+    this.yaw -= A.tx * rate * dt; this.pitch = clamp(this.pitch - A.ty * rate * 0.85 * dt, -1.35, 0.8); this.roll = lerp(this.roll, -A.tx * 0.6, 1 - Math.exp(-dt * 5)); A.speed = Math.min(74, A.speed + dt * 9);
     this.e.set(this.pitch, this.yaw, this.roll); this.q.setFromEuler(this.e); this.fwd.set(0, 0, -1).applyQuaternion(this.q);
-    const c = this.craft('me', A.k);
-    if (!A.ending) {
-      this.v.copy(this.fwd).multiplyScalar(A.speed * dt);
-      const hit = this.g.world.raycast(this.pos.x, this.pos.y, this.pos.z, this.fwd.x, this.fwd.y, this.fwd.z, A.speed * dt + 1.5);
-      let touch = false; if (!jet) for (const z of this.g.view.zombies.values()) if (Math.abs(z.x - this.pos.x) < 2.4 && Math.abs(z.z - this.pos.z) < 2.4 && Math.abs(z.y + 1 - this.pos.y) < 2.4) { touch = true; break; }
-      if (!jet && (hit.any || touch || this.pos.y < 1.2 || inp.firePressed || A.t < 0.15)) { this.v.copy(this.pos); if (hit.any) this.v.addScaledVector(this.fwd, hit.t); this.queue('cruise', this.v); this.flush(); c.mesh.visible = false; this.watch(A, this.v); }
-      else this.pos.add(this.v);
-      c.mesh.position.copy(this.pos); c.mesh.quaternion.copy(this.q);
-    } else { this.aftermath(dt, inp, A, cam); return; }
-    const muz = this.pos.clone().addScaledVector(this.fwd, 9), aimP = this.cast(muz, this.fwd); A.aim = aimP;
-    if (jet) {
-      A.lock = this.lockOn(muz); // missiles go for the thickest crowd near the reticle
-      if (inp.fire && A.ammo.gau > 0) {
-        A.gun += dt; while (A.gun > 0.05 && A.ammo.gau > 0) {
-          A.gun -= 0.05; A.ammo.gau--; const d = this.fwd.clone(); d.x += (Math.random() - 0.5) * 0.026; d.y += (Math.random() - 0.5) * 0.02; d.z += (Math.random() - 0.5) * 0.026; d.normalize(); const h = this.cast(muz, d, 700);
-          const to = h || muz.clone().addScaledVector(d, 500); this.g.fx.tracer(f3(muz), f3(to), [12, 6, 2], 0.14, 620); if (h) setTimeout(() => this.active === A && this.queue('gau', h), h.distanceTo(muz) / 0.62);
-          this.g.fx.p({ x: muz.x, y: muz.y - 0.4, z: muz.z, life: 0.05, size: 2.2, type: 1, r: 9, g: 5, b: 2, add: 1 }); if (A.ammo.gau % 2) S.play('brrt'); A.trauma = Math.min(0.5, A.trauma + 0.1);
-        }
-      } else A.gun = 0;
-      const tgt = A.lock ? new THREE.Vector3(A.lock.x, A.lock.y + 0.6, A.lock.z) : aimP;
-      if ((inp.alt || inp.altPressed) && A.ammo.agm > 0 && !(A.cool.agm > 0) && tgt) { A.ammo.agm--; A.cool.agm = 0.45; const side = A.ammo.agm % 2 ? 1 : -1, s = new THREE.Vector3(side * 5, -0.9, -1).applyQuaternion(this.q).add(this.pos); this.rocket(s, tgt, 'agm', A); S.play('shot', null, null, { w: 'shotgun' }); S.play('whoosh'); }
-      // chase camera with a little lag
-      const cp = new THREE.Vector3(0, 8.2, 19).applyEuler(new THREE.Euler(this.pitch * 0.85, this.yaw, this.roll * 0.35, 'YXZ')).add(this.pos); if (!A.cam) { A.cam = 1; cam.position.copy(cp); } cam.position.lerp(cp, 1 - Math.exp(-dt * 14)); this.v.copy(this.pos).addScaledVector(this.fwd, 60); cam.up.set(0, 1, 0); cam.lookAt(this.v); cam.rotateZ(this.roll * 0.35 + (Math.random() - 0.5) * A.trauma * 0.03);
-      this.g.fov = lerp(this.g.fov, 70 + (A.speed - 58) * 0.3, dt * 4);
-    } else { cam.position.copy(this.pos).addScaledVector(this.fwd, 2.7); cam.quaternion.copy(this.q); cam.position.x += (Math.random() - 0.5) * 0.04; this.g.fov = lerp(this.g.fov, 82, dt * 2); c.mesh.visible = false; if (Math.random() < 0.5) S.play('jet'); }
+    const c = this.craft('me', A.k); if (A.ending) { this.aftermath(dt, inp, A, cam); return; }
+    this.v.copy(this.fwd).multiplyScalar(A.speed * dt); const hit = this.g.world.raycast(this.pos.x, this.pos.y, this.pos.z, this.fwd.x, this.fwd.y, this.fwd.z, A.speed * dt + 1.5);
+    let touch = false; for (const z of this.g.view.zombies.values()) if (Math.abs(z.x - this.pos.x) < 2.4 && Math.abs(z.z - this.pos.z) < 2.4 && Math.abs(z.y + 1 - this.pos.y) < 2.4) { touch = true; break; }
+    if (hit.any || touch || this.pos.y < 1.2 || inp.firePressed || A.t < 0.15) { this.v.copy(this.pos); if (hit.any) this.v.addScaledVector(this.fwd, hit.t); this.queue('cruise', this.v); this.flush(); this.watch(A, this.v); } else this.pos.add(this.v);
+    c.mesh.position.copy(this.pos); c.mesh.quaternion.copy(this.q); c.mesh.visible = false; if (A.ending) return;
+    cam.position.copy(this.pos).addScaledVector(this.fwd, 2.7); cam.quaternion.copy(this.q); cam.position.x += (Math.random() - 0.5) * 0.04; this.g.fov = lerp(this.g.fov, 82, dt * 2); if (Math.random() < 0.5) S.play('jet');
+  }
+
+  // The F-35 holds its height by itself. You steer, slow down or speed up, and tip the nose to pull the target closer or push it out.
+  flyJet(dt, inp, A, cam, S) {
+    const sens = 0.0035, back = Math.exp(-dt * 1.9); A.sx = clamp((A.sx || 0) + inp.dx * sens, -1, 1) * back; A.sy = clamp((A.sy || 0) + inp.dy * sens, -1, 1) * back;
+    A.tx = lerp(A.tx || 0, clamp(A.sx + inp.r * 0.8, -1, 1), 1 - Math.exp(-dt * 6)); A.ty = lerp(A.ty || 0, clamp(A.sy + (inp.p || 0) * 0.8, -1, 1), 1 - Math.exp(-dt * 6));
+    this.yaw -= A.tx * JET.turn * dt; this.pitch = clamp(this.pitch * Math.exp(-dt * 0.7) - A.ty * 0.9 * dt, -0.42, 0.32); this.roll = lerp(this.roll, -A.tx * 0.85, 1 - Math.exp(-dt * 4)); A.speed = clamp(A.speed + inp.f * 26 * dt, JET.slow, JET.fast);
+    const p = this.pos, sn = -Math.sin(this.yaw), cs = -Math.cos(this.yaw), out = Math.max(0, Math.abs(p.x) - BOUND_X, Math.abs(p.z) - BOUND_Z);
+    if (out > 45) { const d = ((Math.atan2(p.x, p.z) - this.yaw + Math.PI) % 6.283 + 6.283) % 6.283 - Math.PI; this.yaw += clamp(d, -1, 1) * dt * 1.5; } // turns you back over the city
+    p.x += sn * A.speed * dt; p.z += cs * A.speed * dt; p.y = clamp(p.y + (Math.sin(this.pitch) * A.speed * 0.6 + (JET.level - p.y) * 0.22) * dt, JET.low, JET.high);
+    this.e.set(this.pitch, this.yaw, this.roll); this.q.setFromEuler(this.e); this.fwd.set(sn, 0, cs);
+    const c = this.craft('me', 'f35'); c.mesh.visible = true; c.mesh.position.copy(p); c.mesh.quaternion.copy(this.q); if (Math.random() < 0.8) this.g.fx.p({ x: p.x - sn * 7.9, y: p.y - Math.sin(this.pitch) * 7.9, z: p.z - cs * 7.9, vx: -sn * 6, vz: -cs * 6, life: 0.1, size: 0.9 + A.speed * 0.012, type: 1, r: 5, g: 2.6, b: 1.2, add: 1 }); if (Math.random() < 0.3) S.play('jet');
+    const at = A.at = this.aimBomb(p, clamp(p.y / Math.tan(Math.max(0.35, JET.look - this.pitch * 1.25)), ...JET.reach), A.at);
+    if ((inp.fire || inp.firePressed) && A.ammo.jdam > 0 && !(A.cool.jdam > 0) && !A.leave) { A.ammo.jdam--; A.cool.jdam = JET.gap; A.falling++; this.bomb([p.x, p.y - 1, p.z], at.toArray(), A); A.trauma = 0.3; S.play('mag'); S.play('whoosh'); }
+    this.showTarget(dt, A);
+    // Behind and above the jet, looking down at the target. Dips to follow a bomb in.
+    A.watch = Math.max(0, A.watch - dt); const near = A.falling || A.watch > 0, b = A.hit; let dip = -0.6 + this.pitch * 0.5; const cp = this.v.set(p.x - sn * 18, p.y + 4.6, p.z - cs * 18); if (!A.cam) { A.cam = cp.clone(); A.dip = dip; } A.cam.lerp(cp, 1 - Math.exp(-dt * 13));
+    if (near && b) dip = Math.min(dip, Math.max(-1.42, Math.atan2(-A.cam.y, Math.max(3, (b[0] - A.cam.x) * sn + (b[2] - A.cam.z) * cs)) * 0.92)); A.dip = lerp(A.dip, dip, 1 - Math.exp(-dt * 4)); const sh = (A.trauma + this.g.fx.shake * 0.6) * 0.02, j = () => (Math.random() - 0.5) * sh;
+    cam.up.set(0, 1, 0); cam.position.copy(A.cam); cam.rotation.set(A.dip + j(), this.yaw + j(), this.roll * 0.3 + j(), 'YXZ'); this.g.fov = lerp(this.g.fov, 70 + (A.speed - JET.cruise) * 0.25, 1 - Math.exp(-dt * 4));
+    if (A.falling <= 0 && A.watch <= 0 && (A.leave || A.ammo.jdam <= 0)) this.end();
+  }
+  // The point on open ground nearest to where the nose is aiming, so a bomb never wastes itself on a roof.
+  aimBomb(p, ahead, was) {
+    const W = this.g.world, x = clamp(p.x + this.fwd.x * ahead, 3 - BOUND_X, BOUND_X - 3), z = clamp(p.z + this.fwd.z * ahead, 3 - BOUND_Z, BOUND_Z - 3), open = (u, v) => !W.overlaps(u - 0.8, 3, v - 0.8, u + 0.8, 60, v + 0.8); let best = null, bs = 1e9;
+    if (open(x, z)) best = [x, z]; else for (let d = 2; d <= 24 && bs > d * d; d += 2) for (let i = 0; i < 16; i++) { const u = x + Math.cos(i * 0.3927) * d, v = z + Math.sin(i * 0.3927) * d, s = d * d + (was ? Math.min(60, ((u - was.x) ** 2 + (v - was.z) ** 2) * 0.25) : 0); if (s < bs && Math.abs(u) < BOUND_X - 2 && Math.abs(v) < BOUND_Z - 2 && open(u, v)) { bs = s; best = [u, v]; } }
+    const [u, v] = best || [x, z]; return new THREE.Vector3(u, groundH(u, v), v);
+  }
+  // The red target: as wide as the blast, drawn over everything, with a line down from the jet's nose.
+  showTarget(dt, A) {
+    if (!this.target) {
+      const mat = o => new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.16, 0.08), transparent: true, opacity: o, depthWrite: false, depthTest: false, fog: false, side: THREE.DoubleSide }), G = this.target = new THREE.Group(), add = (g, o) => { const m = new THREE.Mesh(g.rotateX(-X), mat(o)); m.renderOrder = 8; m.frustumCulled = false; G.add(m); return m; };
+      G.disk = add(new THREE.CircleGeometry(1, 40), 0.07); add(new THREE.RingGeometry(0.955, 1, 48), 0.95); add(new THREE.RingGeometry(0.4, 0.43, 32), 0.75); add(new THREE.CircleGeometry(0.045, 12), 1);
+      G.turn = new THREE.Group(); G.add(G.turn); for (let i = 0; i < 4; i++) { const m = add(new THREE.PlaneGeometry(0.03, 0.36), 0.95); m.geometry.translate(0, 0, -0.72); m.rotation.y = i * X; G.turn.add(m); } this.g.gfx.scene.add(G);
+    }
+    const G = this.target, r = BLASTS.jdam.r, n = [...this.g.view.zombies.values()].filter(z => Math.hypot(z.x - A.at.x, z.z - A.at.z) < r).length; A.count = n; G.visible = A.ammo.jdam > 0 && !A.leave;
+    if (!A.shown) { A.shown = A.at.clone(); } A.shown.lerp(A.at, 1 - Math.exp(-dt * 16)); G.position.set(A.shown.x, A.at.y + 0.15, A.shown.z); G.scale.setScalar(r * (1 + 0.02 * Math.sin(this.g.time * 9))); G.turn.rotation.y += dt * (n ? 1.6 : 0.5); G.disk.material.opacity = n ? 0.17 + 0.05 * Math.sin(this.g.time * 9) : 0.07;
+  }
+  // A guided bomb on its way down. A is set for your own, which are the ones that count.
+  bomb(from, to, A = null) {
+    if (this.bombs.length > 40) return; const mesh = new THREE.Mesh(this.geo.jdam, this.mat); mesh.scale.setScalar(1.7); mesh.frustumCulled = false; mesh.castShadow = true; this.g.gfx.scene.add(mesh); const d = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+    this.bombs.push({ mesh, a: from, b: to, A, t: 0, T: 0.62 + d / 105 }); if (A) { A.hit = to; this.g.send({ t: 'throw', k: 'jdam', a: from.map(v => +v.toFixed(1)), v: to.map(v => +v.toFixed(1)) }); } else this.g.sound.play('whoosh', to[0], to[2]);
   }
 
   // After the hit: a raised view over the blast, so you can watch everything land.
@@ -174,14 +202,6 @@ export class Powers {
   lob(v) { const f = this.fwd; return [v.x * 0.5 + f.x * 9, v.y * 0.3 + Math.min(0, f.y) * 9 - 0.5, v.z * 0.5 + f.z * 9]; }
   spin(c, dt) { c.rot = (c.rot || 0) + dt * 47; c.mesh.rotors.forEach((r, i) => { r.rotation.y = (i % 3 ? 1 : -1) * c.rot + i; }); }
 
-  lockOn(from) {
-    let best = null, bs = 0; const zs = [...this.g.view.zombies.values()];
-    for (const z of zs) {
-      const dx = z.x - from.x, dy = z.y + 1 - from.y, dz = z.z - from.z, d = Math.hypot(dx, dy, dz), c = (dx * this.fwd.x + dy * this.fwd.y + dz * this.fwd.z) / d; if (c < 0.982 || d > 260) continue;
-      let n = 0; for (const o of zs) if (Math.abs(o.x - z.x) < 8 && Math.abs(o.z - z.z) < 8) n++; const s = n * (c - 0.97) * (z === this.active.lock ? 1.4 : 1); if (s > bs && this.g.world.los(from.x, from.y, from.z, z.x, z.y + 1.2, z.z)) { bs = s; best = z; }
-    } return best;
-  }
-
   flyGunship(dt, inp, A, cam, S) {
     this.orbit += dt * 0.085; const f = this.focus, sn = Math.cos(this.orbit), cs = Math.sin(this.orbit); // W moves the orbit away from you, whichever way you are looking
     f.x = clamp(f.x + (inp.r * cs - inp.f * sn) * dt * 26, 8 - BOUND_X, BOUND_X - 8); f.z = clamp(f.z - (inp.r * sn + inp.f * cs) * dt * 26, 8 - BOUND_Z, BOUND_Z - 8);
@@ -199,11 +219,12 @@ export class Powers {
     }
   }
 
-  rocket(from, to, kind, A) { const mesh = new THREE.Mesh(this.geo.agm, this.mat); mesh.position.copy(from); this.g.gfx.scene.add(mesh); this.rockets.push({ mesh, to: to.clone(), kind, A, v: 40, t: 0 }); }
-
-  // Rockets in flight and other players' aircraft.
+  // Bombs in flight and other players' aircraft.
   tick(dt) {
-    this.rockets = this.rockets.filter(r => { r.t += dt; r.v = Math.min(190, r.v + dt * 260); const d = r.to.clone().sub(r.mesh.position), l = d.length(); r.mesh.lookAt(r.mesh.position.clone().sub(d)); if (l < r.v * dt + 1 || r.t > 5) { if (this.active === r.A) this.queue(r.kind, r.to); this.g.gfx.scene.remove(r.mesh); return false; } r.mesh.position.addScaledVector(d, r.v * dt / l); this.g.fx.trail(r.mesh.position.x, r.mesh.position.y, r.mesh.position.z, 0.9); return true; });
+    this.bombs = this.bombs.filter(o => { // arcs out, then drops straight in
+      o.t += dt; const u = Math.min(1, o.t / o.T), e = u * u * 0.45 + u * 0.55, at = k => o.a.map((v, i) => { const m = i === 1 ? o.a[1] * 0.72 : o.b[i]; return (1 - k) * (1 - k) * v + 2 * (1 - k) * k * m + k * k * o.b[i]; }), p = at(e), q = at(Math.max(0, e - 0.02)); o.mesh.position.fromArray(p); o.mesh.lookAt(2 * p[0] - q[0], 2 * p[1] - q[1], 2 * p[2] - q[2]); o.mesh.rotateY(Math.PI); if (Math.random() < 0.6) this.g.fx.trail(p[0], p[1], p[2], 0.4, false);
+      if (u < 1) return true; this.g.gfx.scene.remove(o.mesh); if (o.A && this.active === o.A) { o.A.falling--; o.A.watch = 1.15; this.queue('jdam', this.v.fromArray(o.b).setY(o.b[1] + 0.4)); this.flush(); } return false;
+    });
     for (const [id, c] of this.crafts) { if (id === 'me' || !c.to) continue; if (this.g.time - c.seen > 2) { this.drop(id); continue; } const k = 1 - Math.exp(-dt * 12), a = c.to; c.mesh.position.lerp(this.v.set(a[0], a[1], a[2]), k); this.e.set(a[4], a[3], a[5]); c.mesh.quaternion.slerp(this.q.setFromEuler(this.e), k); if (c.k === 'drone') { this.spin(c, dt); if (Math.random() < dt * 5) this.g.sound.play('buzz', c.mesh.position.x, c.mesh.position.z); } if (c.k === 'cruise' && Math.random() < 0.6) this.g.fx.trail(c.mesh.position.x, c.mesh.position.y, c.mesh.position.z, 1.2); }
   }
 }

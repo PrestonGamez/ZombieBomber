@@ -33,6 +33,12 @@ export class FX {
     this.m = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.v2 = new THREE.Vector3(); this.c = new THREE.Color(); this.zf = new THREE.Vector3(0, 0, 1);
   }
 
+  // A new city: its walls, its fires and its points.
+  setMap(world, layout) {
+    this.world = world; this.layout = layout; this.fires = layout.fires; this.spots = []; this.tracers = []; for (const s of this.P) s.life = 0; this.dec.count = this.decI = 0; for (const l of this.lights) l.intensity = 0;
+    layout.points.forEach((p, i) => { const m = this.markers[i]; m.ring.position.set(p.x, 0.19, p.z); m.beam.position.set(p.x, 0.2, p.z); });
+  }
+
   marker(p) {
     const uni = { uTime: U.uTime, col: { value: new THREE.Color() }, prog: { value: 1 }, on: { value: 1 } };
     const ring = new THREE.Mesh(new THREE.PlaneGeometry(POINT_RADIUS * 2.2, POINT_RADIUS * 2.2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ uniforms: uni, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, vertexShader: 'varying vec2 vP; void main(){ vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
@@ -65,7 +71,7 @@ export class FX {
 
   explosion(x, y, z, r, kind, cam) {
     if (kind === 'stun') return this.stun(x, y, z, r); if (kind === 'thermite') this.blaze(x, y, z, r);
-    const k = r / 7, fast = kind === 'gau' || kind === 'g25', gy = groundH(x, z), green = kind === 'bomber';
+    const k = r / 7, fast = kind === 'g25', gy = groundH(x, z), green = kind === 'bomber';
     const d = cam ? Math.hypot(cam.x - x, cam.y - y, cam.z - z) : 50; this.shake = Math.min(1.4, this.shake + Math.max(0, (green ? 0.5 : 1) * k * 1.1 * (1 - d / (r * 7))));
     if (fast) { this.p({ x, y: y + 0.4, z, life: 0.12, size: r * 0.9, type: GLOW, r: 9, g: 5, b: 1.8, add: 1 }); for (let i = 0; i < 3; i++) this.p({ x: x + rr(-0.5, 0.5), y: y + 0.4, z: z + rr(-0.5, 0.5), vx: rr(-1.5, 1.5), vy: rr(2, 7), vz: rr(-1.5, 1.5), life: rr(0.5, 1.1), size: 0.8, grow: 2, type: SMOKE, r: 0.13, g: 0.14, b: 0.17, a: 0.7, drag: 2.2 }); for (let i = 0; i < 3; i++) this.p({ x, y: y + 0.3, z, vx: rr(-7, 7), vy: rr(3, 10), vz: rr(-7, 7), life: rr(0.2, 0.6), size: 0.09, type: DOT, r: 10, g: 5, b: 1.4, add: 1, grav: 14 }); if (R() < 0.5) this.decal(x, gy, z, 0, 1, 0, r * 0.9, 0.01, 0.01, 0.012); this.light(x, y + 1.5, z, 0xffa050, 60, 14, 22); return; }
     const col = green ? [1.4, 9, 0.8] : [11, 5, 1.4], n = this.gfx.qName === 'low' ? 0.5 : 1;

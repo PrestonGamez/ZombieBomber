@@ -86,11 +86,17 @@ export const ROSTER = [
   ['Mercer', 0], ['Stone', 3], ['Quinn', 1], ['Sato', 2],
   ['Ibarra', 0], ['Novak', 3],
 ];
+// Fresh operators. They land on a base when you take it, and stop coming back if that base is lost again.
+export const RESERVES = [
+  ['Larsen', 3], ['Adeyemi', 0], ['Rook', 2], ['Moreau', 1], ['Castillo', 3], ['Park', 0], ['Bishop', 2], ['Volkov', 1], ['Hale', 3], ['Dubois', 0], ['Mwangi', 3], ['Frost', 0],
+];
+// How many land when you burn a nest, or take a lost district back.
+export const REINFORCE = { easy: { nest: 2, base: 2 }, normal: { nest: 2, base: 1 }, hard: { nest: 1, base: 1 } };
 
 // Strikes the player flies personally. ammo is enforced by the simulation.
 export const POWERS = {
   cruise: { name: 'Cruise Missile', cost: 110, time: 12, ammo: { cruise: 1 }, d: 'Steer the missile into the horde' },
-  a10: { name: 'A-10 Gun Run', cost: 240, time: 26, ammo: { gau: 420, agm: 6 }, d: 'Fly the Warthog: cannon and missiles' },
+  f35: { name: 'F-35 Bomb Run', cost: 240, time: 32, ammo: { jdam: 8 }, d: 'Drop guided bombs on the red target' },
   gunship: { name: 'AC-130 Gunship', cost: 420, time: 32, ammo: { g25: 500, g40: 36, g105: 6 }, d: 'Man the guns from orbit' },
   drone: { name: GADGETS.drone.name, cost: 0, time: 45, ammo: { dbomb: 4, dram: 1 }, gadget: true }, // flown like a strike, but it comes out of your pack
 };
@@ -100,7 +106,7 @@ export const BLASTS = {
   grenade: { r: 7, dmg: 210, gear: true }, thermite: { r: 5, dmg: 60, fire: 8, gear: true }, stun: { r: 10, dmg: 5, stun: 4, gear: true },
   rocket: { r: 8.5, dmg: 460, gear: true }, shell: { r: 5.4, dmg: 190, gear: true }, c4: { r: 9.5, dmg: 520, gear: true }, claymore: { r: 7, dmg: 300, gear: true },
   dbomb: { r: 6, dmg: 220 }, dram: { r: 8, dmg: 460 },
-  gau: { r: 3.4, dmg: 110 }, agm: { r: 9.5, dmg: 520 }, cruise: { r: 16, dmg: 950 },
+  jdam: { r: 11.5, dmg: 700 }, cruise: { r: 16, dmg: 950 },
   g25: { r: 2.1, dmg: 60 }, g40: { r: 5.5, dmg: 240 }, g105: { r: 12, dmg: 800 },
   bomber: { r: 4.8, dmg: 130 },
 };
@@ -110,30 +116,21 @@ export const DIFFICULTY = {
   normal: { name: 'Veteran', hp: 1, count: 1, dmg: 1 },
   hard: { name: 'Nightmare', hp: 1.25, count: 1.3, dmg: 1.35 },
 };
+export const EVAC_RATE = 107; // people the helicopters lift out per second. 96,000 take 15 minutes
+export const MATCH_BREAK = 25; // seconds on the results before the next city
+export const AWAY = 0.7; // how hard the horde presses a side with no player on it
+export const NEST_BURN = [0.65, 0.5, 0.4, 0.34]; // how fast the first, second, third and last nest burn
 export const MAX_ZOMBIES = 130;
 export const MAX_PLAYERS = 6;
 
 // The city is surrounded. Each side has a nest outside, two districts, and then the shared center.
-// line: 0 nest, 1 outer district, 2 inner district, 3 center. r and c are the block, row 0 is north.
+// line: 0 nest, 1 outer district, 2 inner district, 3 center.
 export const SIDES = [
   { name: 'North', x: 0, z: -1 }, { name: 'East', x: 1, z: 0 }, { name: 'South', x: 0, z: 1 }, { name: 'West', x: -1, z: 0 },
 ];
 export const CENTER = 12;
-export const POINTS = [
-  { name: 'Crash Site', side: 0, line: 0, r: 0, c: 2, theme: 'crash', pop: 0 },
-  { name: 'Rail Yard', side: 0, line: 1, r: 1, c: 4, theme: 'rail', pop: 11000 },
-  { name: 'Night Market', side: 0, line: 2, r: 2, c: 3, theme: 'market', pop: 10500 },
-  { name: 'Quarantine Lab', side: 1, line: 0, r: 2, c: 6, theme: 'lab', pop: 0 },
-  { name: 'Power Station', side: 1, line: 1, r: 4, c: 5, theme: 'power', pop: 11000 },
-  { name: 'Hospital', side: 1, line: 2, r: 3, c: 4, theme: 'hospital', pop: 10500 },
-  { name: 'Cemetery', side: 2, line: 0, r: 6, c: 4, theme: 'cemetery', pop: 0 },
-  { name: 'Broadcast Tower', side: 2, line: 1, r: 5, c: 2, theme: 'tower', pop: 11000 },
-  { name: 'Metro Plaza', side: 2, line: 2, r: 4, c: 3, theme: 'plaza', pop: 10500 },
-  { name: 'Freeway Tunnel', side: 3, line: 0, r: 4, c: 0, theme: 'tunnel', pop: 0 },
-  { name: 'Police HQ', side: 3, line: 1, r: 2, c: 1, theme: 'police', pop: 11000 },
-  { name: 'Bus Depot', side: 3, line: 2, r: 3, c: 2, theme: 'depot', pop: 10500 },
-  { name: 'City Hall', side: -1, line: 3, r: 3, c: 3, theme: 'hall', pop: 10000 },
-];
+// Three to a side, nest first, then the center. What stands on each one and what it is called comes from the city, see maps.js.
+export const POINTS = [...SIDES.flatMap((_, side) => [0, 11000, 10500].map((pop, line) => ({ side, line, pop }))), { side: -1, line: 3, pop: 10000 }];
 // The point a side holds at a given depth. Depth 3 is the center for everyone.
 export const pointAt = (side, line) => (line >= 3 ? CENTER : side * 3 + line);
 export const START_FRONT = 1;

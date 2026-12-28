@@ -33,14 +33,14 @@ export class HostNet {
     c.on('close', gone); c.on('error', gone); c.on('iceStateChanged', s => { clearTimeout(c.lostT); if (s === 'failed' || s === 'closed') gone(); else if (s === 'disconnected') c.lostT = setTimeout(gone, 6000); }); // a closed tab shows up as disconnected
   }
   lobby() { const l = Object.values(this.names); this.on.onLobby?.(l); for (const g of this.guests.values()) g.c.send({ t: 'lobby', names: l }); }
-  start(name, difficulty) {
+  start(name, difficulty, map) {
     this.names.host = name; this.running = true; this.worker = new Worker(new URL('../shared/worker.js', import.meta.url), { type: 'module' });
     this.worker.onerror = e => console.error('sim', e.message);
     this.worker.onmessage = ({ data: d }) => {
       if (d.snap) { this.on.onSnap(d.snap); for (const g of this.guests.values()) { const f = g.f; if (f?.readyState === 'open') { if (f.bufferedAmount < 60000) f.send(d.snap); } else if (g.c.open) g.c.send(d.snap); } }
       else if (d.e) { if (d.to == null || d.to === 'host') this.on.onEvent(d.e); if (d.to !== 'host') for (const g of this.guests.values()) if (g.c.open && (d.to == null || d.to === g.id)) g.c.send(d.e); }
     };
-    this.worker.postMessage({ t: 'init', difficulty, wave: +new URLSearchParams(location.search).get('wave') || 0 }); this.worker.postMessage({ t: 'join', id: 'host', name });
+    this.worker.postMessage({ t: 'init', difficulty, map, wave: +new URLSearchParams(location.search).get('wave') || 0 }); this.worker.postMessage({ t: 'join', id: 'host', name });
     for (const g of this.guests.values()) { g.c.send({ t: 'start' }); this.worker.postMessage({ t: 'join', id: g.id, name: g.name }); }
   }
   send(m) { this.worker?.postMessage({ t: 'msg', id: 'host', m }); }
