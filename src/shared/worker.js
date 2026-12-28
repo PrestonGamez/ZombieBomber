@@ -4,7 +4,7 @@ import { TICK } from './config.js';
 let sim, acc = 0, last = 0, paused = false;
 onmessage = ({ data: m }) => {
   if (m.t === 'init') {
-    sim = new Sim({ difficulty: m.difficulty, wave: m.wave || 0, emit: (to, e) => postMessage({ to, e }) });
+    sim = new Sim({ difficulty: m.difficulty, wave: m.wave || 0, map: m.map, emit: (to, e) => postMessage({ to, e }) });
     last = performance.now();
     setInterval(() => {
       const now = performance.now(); acc = Math.min(acc + (now - last) / 1000, 0.25); last = now;

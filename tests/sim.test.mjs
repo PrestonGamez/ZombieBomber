@@ -2,18 +2,35 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Sim } from '../src/shared/sim.js';
 import { decodeSnapshot } from '../src/shared/protocol.js';
-import { POINTS, ROSTER, CENTER, SIDES, REACH, pointAt, held, mulberry32, resolveGun, cleanGear, packOf, ZSTATE } from '../src/shared/config.js';
+import { MAPS, MAP_IDS, PLACES, cleanMap } from '../src/shared/maps.js';
+import { buildLayout } from '../src/shared/layout.js';
+import { POINTS, ROSTER, RESERVES, REINFORCE, MATCH_BREAK, CENTER, SIDES, REACH, pointAt, held, mulberry32, resolveGun, cleanGear, packOf, ZSTATE } from '../src/shared/config.js';
 
 const make = (o = {}) => { const ev = []; const s = new Sim({ emit: (to, e) => ev.push([to, e]), rng: mulberry32(3), ...o }); s.ev = ev; return s; };
 const run = (s, sec) => { for (let i = 0; i < sec * 20 && !s.over; i++) s.step(); };
 
-test('every point, post and spawn row is reachable on foot', () => {
-  const s = make();
-  for (const p of s.points) {
-    const f = s.nav.field(p.x, p.z);
-    for (const q of s.points) { const [x, z] = s.nav.nearestFree(q.x, q.z); assert.notEqual(f[s.nav.idx(x, z)], 65535, `${POINTS[q.id].name} -> ${POINTS[p.id].name}`); }
+for (const id of MAP_IDS) test(`${MAPS[id].name}: every point, post and spawn row is reachable on foot`, () => {
+  for (const seed of [1, 7, 42, 1234567]) {
+    const s = make({ map: { id, seed } }), at = `${id} ${seed}`;
+    for (const p of s.points) {
+      const f = s.nav.field(p.x, p.z);
+      for (const q of s.points) { const [x, z] = s.nav.nearestFree(q.x, q.z); assert.notEqual(f[s.nav.idx(x, z)], 65535, `${at}: ${s.layout.points[q.id].name} -> ${s.layout.points[p.id].name}`); }
+    }
+    for (const o of s.layout.posts) if (o) assert.equal(s.world.overlaps(o.x - 0.35, o.y + 0.05, o.z - 0.35, o.x + 0.35, o.y + 1.8, o.z + 0.35), false, `${at}: rooftop post is clear`);
+    assert.equal(new Set(s.layout.points.map(p => p.name)).size, POINTS.length, `${at}: no two places share a name`);
   }
-  for (const o of s.layout.posts) if (o) assert.equal(s.world.overlaps(o.x - 0.35, o.y + 0.05, o.z - 0.35, o.x + 0.35, o.y + 1.8, o.z + 0.35), false, 'rooftop post is clear');
+});
+
+test('the same map comes out the same for everyone, and a new seed moves the places', () => {
+  const say = m => JSON.stringify(buildLayout(m)); assert.equal(say({ id: 'miami', seed: 9 }), say({ id: 'miami', seed: 9 }));
+  const names = seed => buildLayout({ id: 'miami', seed }).points.map(p => p.name).join(); assert.ok(new Set([1, 2, 3, 4, 5].map(names)).size > 2);
+  assert.ok(MAPS[cleanMap({ id: 'atlantis', seed: 'x' }).id]); assert.ok(Object.keys(PLACES).length > 12);
+});
+
+test('every city is played once before any comes back, and never twice in a row', () => {
+  let last = null; const s = make({ map: { id: 'vegas', seed: 3 } }), seen = ['vegas'];
+  for (let i = 0; i < 14; i++) { s.finish('fallen'); const { next } = s.over; s.advance(); assert.deepEqual(s.map, next, 'the city it promised'); seen.push(s.map.id); assert.notEqual(s.map.id, last); last = s.map.id; }
+  assert.equal(new Set(seen.slice(0, MAP_IDS.length)).size, MAP_IDS.length, seen.join());
 });
 
 test('snapshot round trips', () => {
@@ -50,19 +67,39 @@ test('zombies come from every side and only spawn in infected ground', () => {
   run(s, 15); assert.equal(seen.size, 4); assert.equal(bad, 0);
 });
 
-test('burning every nest wins, losing City Hall loses', () => {
+test('burning every nest wins, losing the center loses', () => {
   let s = make(); for (let i = 0; i < SIDES.length; i++) take(s, pointAt(i, 0), 1);
   s.step(); assert.equal(s.over.how, 'victory');
   s = make(); s.fronts[2] = 3; take(s, CENTER, -1);
-  s.step(); assert.equal(s.over.how, 'fallen'); assert.equal(Math.round(s.saved + s.lost), 96000); s.addPlayer('a', 'A'); s.handle('a', { t: 'restart' }); assert.equal(s.over, null);
+  s.step(); assert.equal(s.over.how, 'fallen'); assert.equal(Math.round(s.saved + s.lost), 96000); assert.ok(!s.over.won);
+});
+
+test('a finished match shows the result, then takes everyone to the next city', () => {
+  const s = make({ map: { id: 'london', seed: 2 } }); s.addPlayer('a', 'A'); s.handle('a', { t: 'poss', id: 0 }); s.spawnZombie(0, 0, 0, false); s.finish('victory'); const { next } = s.over; assert.notEqual(next.id, 'london');
+  for (let i = 0; i < 20 * (MATCH_BREAK - 2); i++) s.step(); assert.equal(s.map.id, 'london', 'time to read the score'); for (let i = 0; i < 60; i++) s.step();
+  assert.deepEqual(s.map, next); assert.equal(s.over, null); assert.equal(s.match, 2); assert.equal(s.zombies.length, 0); assert.deepEqual(s.fronts, [1, 1, 1, 1]); assert.ok(s.ev.some(([to, e]) => to === null && e.t === 'map' && e.map.id === next.id));
+  assert.equal(s.soldiers.length, ROSTER.length); assert.ok(s.soldiers.every(q => q.ctrl == null), 'everyone picks a new soldier'); assert.equal(s.layout.city, MAPS[next.id]);
+  s.finish('fallen'); s.handle('a', { t: 'next' }); assert.equal(s.match, 3, 'or go right away'); s.handle('a', { t: 'next' }); assert.equal(s.match, 3, 'but only once it is over');
+  s.addPlayer('b', 'B'); const w = s.ev.findLast(([to, e]) => to === 'b' && e.t === 'welcome')[1]; assert.deepEqual(w.map, s.map, 'a late friend gets the same city');
+});
+
+test('taking a base lands operators, and losing it again stops them coming back', () => {
+  for (const difficulty of ['easy', 'normal', 'hard']) {
+    const s = make({ difficulty }); s.spawner = () => {}; const n = s.soldiers.length; take(s, pointAt(0, 0), 1); s.step(); assert.equal(s.soldiers.length, n + REINFORCE[difficulty].nest);
+  }
+  const s = make(); s.spawner = () => {}; const rail = pointAt(1, 1); take(s, rail, -1); s.step(); assert.equal(s.soldiers.length, ROSTER.length, 'nobody comes for a loss'); take(s, rail, 1); s.step();
+  const help = s.ev.filter(([, e]) => e.t === 'help'); assert.equal(help.length, 1); assert.equal(help[0][1].at, rail); const o = s.soldiers[help[0][1].ids[0]]; assert.ok(Math.hypot(o.x - s.points[rail].x, o.z - s.points[rail].z) < 10, 'they land on the base'); assert.equal(o.name ?? RESERVES[0][0], RESERVES[0][0]);
+  s.addPlayer('a', 'A'); s.handle('a', { t: 'poss', id: o.id }); assert.equal(o.ctrl, 'a', 'you can switch to them'); s.handle('a', { t: 'poss', id: 0 }); assert.equal(decodeSnapshot(s.snapshot()).soldiers.length, s.soldiers.length);
+  take(s, rail, -1); s.step(); s.damageSoldier(o, 9999, 0, 0); assert.ok(o.dead); for (let i = 0; i < 20 * 60; i++) { s.zombies = []; s.step(); } assert.ok(o.dead, 'their base is gone');
+  for (let i = 0; i < 40; i++) { take(s, rail, 1); s.step(); take(s, rail, -1); s.step(); } assert.ok(s.soldiers.length <= ROSTER.length + RESERVES.length); s.snapshot();
 });
 
 test('strikes cost supply, enforce ammo and kill zombies', () => {
   const s = make(); s.addPlayer('a', 'A'); const p = s.players.get('a'); p.supply = 300;
-  s.handle('a', { t: 'power', k: 'a10' }); assert.equal(p.power, null, 'needs a body first');
-  s.handle('a', { t: 'poss', id: 0 }); s.handle('a', { t: 'power', k: 'a10' }); assert.equal(p.supply, 60);
+  s.handle('a', { t: 'power', k: 'f35' }); assert.equal(p.power, null, 'needs a body first');
+  s.handle('a', { t: 'poss', id: 0 }); s.handle('a', { t: 'power', k: 'f35' }); assert.equal(p.supply, 60);
   for (let i = 0; i < 8; i++) s.spawnZombie(0, 40 + i * 0.7, -40, false);
-  s.handle('a', { t: 'boom', k: 'agm', a: [[43, 0.2, -40]] }); assert.ok(p.kills >= 6, `kills ${p.kills}`); assert.equal(p.power.ammo.agm, 5);
+  s.handle('a', { t: 'boom', k: 'jdam', a: [[43, 0.2, -40]] }); assert.ok(p.kills >= 6, `kills ${p.kills}`); assert.equal(p.power.ammo.jdam, 7);
   s.handle('a', { t: 'boom', k: 'g105', a: [[43, 0, -40]] }); assert.ok(!s.ev.some(([, e]) => e.k === 'g105'), 'wrong ammo ignored');
   run(s, 40); assert.equal(p.power, null);
 });
@@ -119,9 +156,9 @@ test('a full unattended match ends and never throws', () => {
   for (const difficulty of ['easy', 'normal', 'hard']) {
     const s = make({ difficulty }); s.addPlayer('a', 'A');
     const t0 = performance.now(); let log = '', f = s.fronts.join('');
-    for (let i = 0; i < 20 * 60 * 25 && !s.over; i++) { s.step(); if (s.fronts.join('') !== f) { f = s.fronts.join(''); log += ` ${Math.round(s.time)}s:${f}`; } }
+    for (let i = 0; i < 20 * 60 * 25 && !s.over; i++) { s.step(); if (s.fronts.join('') !== f) { f = s.fronts.join(''); log += ` ${Math.round(s.time)}s:${f}`; } } const { how, nests } = s.over;
     const ms = (performance.now() - t0) / (s.time * 20);
-    console.log(difficulty, s.over, log, `${ms.toFixed(2)} ms/tick, zombies ${s.zombies.length}`);
+    console.log(difficulty, how, `${nests} nests`, log, `${ms.toFixed(2)} ms/tick, zombies ${s.zombies.length}`);
     assert.ok(s.over); assert.ok(ms < 8);
   }
 });

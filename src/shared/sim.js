@@ -1,8 +1,9 @@
 // Authoritative game simulation. Runs in a Web Worker on the host's machine; solo play uses the same path.
 import {
-  TICK, POINT_RADIUS, PLAYER_HP, SOLDIER_HP, ZTYPES, ZSTATE, CLASSES, ROSTER, POWERS, BLASTS, MUTATIONS, PERKS, PERK_SLOTS, DIFFICULTY, MAX_ZOMBIES, MAX_PLAYERS,
+  TICK, POINT_RADIUS, PLAYER_HP, SOLDIER_HP, ZTYPES, ZSTATE, CLASSES, ROSTER, POWERS, BLASTS, MUTATIONS, PERKS, PERK_SLOTS, DIFFICULTY, REINFORCE, RESERVES, MAX_ZOMBIES, MAX_PLAYERS, EVAC_RATE, MATCH_BREAK, AWAY, NEST_BURN,
   SIDES, POINTS, CENTER, START_FRONT, REACH, pointAt, defOf, pushOf, sideOf, held, WEAPON_IDS, GADGETS, DEFAULT_LOADOUT, cleanGear, packOf, clamp, angDiff,
 } from './config.js';
+import { cleanMap, newDeck } from './maps.js';
 import { buildLayout, groundH, PX, PZ, BOUND_X, BOUND_Z } from './layout.js';
 import { CollisionWorld } from './physics.js';
 import { Nav } from './nav.js';
@@ -12,15 +13,23 @@ const D = [0, 0], LX = BOUND_X - 1, LZ = BOUND_Z - 1;
 
 export class Sim {
   // emit(playerId | null, event): null means everyone.
-  constructor({ emit, difficulty = 'normal', rng = Math.random, wave = 0 }) {
+  constructor({ emit, difficulty = 'normal', rng = Math.random, wave = 0, map }) {
     this.emit = emit; this.rng = rng;
-    this.diff = DIFFICULTY[difficulty] || DIFFICULTY.normal;
-    this.layout = buildLayout();
+    this.diff = DIFFICULTY[difficulty] || DIFFICULTY.normal; this.help = REINFORCE[difficulty] || REINFORCE.normal;
+    this.players = new Map(); this.match = 1; this.wins = 0;
+    this.load(cleanMap(map)); this.deck = newDeck(rng).filter(k => k !== this.map.id); this.wave = wave;
+  }
+  // Puts everyone in a new city, with a fresh match.
+  load(map) {
+    this.map = map; this.layout = buildLayout(map);
     this.world = new CollisionWorld(this.layout.colliders);
     this.nav = new Nav(this.layout.colliders);
-    this.players = new Map();
-    this.reset(); this.wave = wave;
+    this.reset();
   }
+  // On to the next city in the deck, for everybody.
+  advance() { const next = this.over?.next || this.deal(); this.match++; this.load(next); this.emit(null, { t: 'map', map: next, n: this.match }); this.sendMeta(); }
+  // Every city gets a turn before any comes back, and never the same one twice in a row.
+  deal() { if (!this.deck.length) { this.deck = newDeck(this.rng); if (this.deck.at(-1) === this.map.id) this.deck.unshift(this.deck.pop()); } return { id: this.deck.pop(), seed: 1 + (this.rng() * 1e9 | 0) }; }
 
   reset() {
     this.time = 0; this.fronts = SIDES.map(() => START_FRONT); this.over = null;
@@ -30,11 +39,13 @@ export class Sim {
     this.zombies = []; this.zid = 1; this.byId = new Map();
     this.spawnAcc = 0; this.wave = 0; this.surge = false; this.surgeT = 24; this.grace = SIDES.map(() => 0); this.metaT = 0; this.focus = [0];
     this.timers = []; this.mutCd = 0; this.fires = []; this.charges = []; this.chargeId = 1;
-    this.soldiers = ROSTER.map(([name, cls], id) => ({ id, name, cls, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, hp: SOLDIER_HP, maxhp: SOLDIER_HP, dead: false, respawnAt: 0, ctrl: null, ctrlIdx: 0, flags: 0, weapon: 0, post: null, tgt: null, face: 0, look: 0, fireT: 0, lastHurt: -99, vy: 0, busyUntil: 0 }));
+    this.soldiers = ROSTER.map((r, id) => this.recruit(r, id));
     this.assignPosts();
     for (const s of this.soldiers) this.placeAt(s, s.post.x, s.post.y, s.post.z);
     for (const p of this.players.values()) { p.soldier = null; p.supply = 120; p.kills = 0; p.deaths = 0; p.caps = 0; p.power = null; p.bag = {}; }
   }
+
+  recruit([name, cls], id) { return { id, name, cls, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, hp: SOLDIER_HP, maxhp: SOLDIER_HP, dead: false, respawnAt: 0, ctrl: null, ctrlIdx: 0, flags: 0, weapon: 0, post: null, tgt: null, face: 0, look: 0, fireT: 0, lastHurt: -99, vy: 0, busyUntil: 0, base: null, out: false }; }
 
   // ---- players -------------------------------------------------------------------------------
   addPlayer(id, name) {
@@ -42,7 +53,7 @@ export class Sim {
     const used = new Set([...this.players.values()].map(p => p.idx));
     let idx = 0; while (used.has(idx)) idx++;
     this.players.set(id, { id, idx, name: String(name || 'Survivor').slice(0, 16), soldier: null, supply: 120, kills: 0, deaths: 0, caps: 0, perks: [], gear: DEFAULT_LOADOUT().gear, bag: {}, power: null });
-    this.emit(id, { t: 'welcome', idx, over: this.over }); for (const c of this.charges) this.emit(id, this.chargeMsg(c));
+    this.emit(id, { t: 'welcome', idx, map: this.map, n: this.match, over: this.over && { ...this.over, wait: Math.ceil(this.breakT) } }); for (const c of this.charges) this.emit(id, this.chargeMsg(c));
     this.sendMeta();
     return true;
   }
@@ -106,7 +117,7 @@ export class Sim {
       }
       case 'air': if (p.power) this.emit(null, { t: 'air', p: id, k: p.power.k, a: m.a }); break;
       case 'powerEnd': if (p.power) { p.power = null; if (s) s.busyUntil = this.time + 1.5; this.emit(null, { t: 'powerEnd', p: id }); } break;
-      case 'restart': if (this.over) { this.reset(); this.emit(null, { t: 'restart' }); this.sendMeta(); } break;
+      case 'next': if (this.over) this.advance(); break;
     }
   }
 
@@ -178,7 +189,7 @@ export class Sim {
     s.hp -= dmg; s.lastHurt = this.time;
     if (s.ctrl != null) this.emit(s.ctrl, { t: 'hurt', d: dmg, x: fx, z: fz, hp: Math.max(0, s.hp / s.maxhp) });
     if (s.hp > 0) return;
-    s.dead = true; s.hp = 0; s.respawnAt = this.time + 13;
+    s.dead = true; s.hp = 0; s.respawnAt = s.out ? Infinity : this.time + 13; // out: came with a base that has been lost
     if (by && !by.dead && this.zombies.includes(by)) this.mutate(by); // a kill feeds the mutation
     const pid = s.ctrl;
     this.emit(null, { t: 'sd', id: s.id, p: pid, x: s.x, y: s.y, z: s.z });
@@ -191,14 +202,23 @@ export class Sim {
   assignPosts() {
     const open = SIDES.map((_, i) => i).filter(i => this.sideOpen(i)).sort((a, b) => this.fronts[b] - this.fronts[a]); let spare = 0;
     this.soldiers.forEach((s, i) => {
-      const center = i >= SIDES.length * 4, home = i >> 2, side = center ? open[(i - 16) % Math.max(1, open.length)] ?? 0 : this.sideOpen(home) ? home : open[spare++ % Math.max(1, open.length)] ?? home, S = SIDES[side], f = this.fronts[side], job = center ? 0 : i % 4;
+      const extra = s.base != null, center = !extra && i >= SIDES.length * 4, home = extra ? this.points[s.base].side : i >> 2, side = center ? open[(i - 16) % Math.max(1, open.length)] ?? 0 : this.sideOpen(home) ? home : open[spare++ % Math.max(1, open.length)] ?? home, S = SIDES[side], f = this.fronts[side], job = center ? 0 : extra ? i % 2 : i % 4;
       const out = Math.atan2(S.z, S.x), d = this.points[center || !f ? CENTER : defOf(side, f)]; s.face = Math.atan2(-S.x, -S.z);
       const around = (a, r) => { const [x, z] = this.nav.nearestFree(d.x + Math.cos(a) * r, d.z + Math.sin(a) * r); return { x, y: 0, z, pt: d.id, kind: 'hold' }; };
       if (job === 3 && f) { const o = this.layout.posts[Math.min(f, 2) + side * 3]; s.post = { x: o.x, y: o.y, z: o.z, pt: d.id, kind: 'roof' }; }
       else if (job === 2 && f) { // wait at the street corner on the way to the next point out
         const p = this.points[pushOf(side, f)], [x, z] = this.nav.nearestFree(d.x + clamp(p.x - d.x, -PX / 2, PX / 2) + (s.id % 2 ? 1.5 : -1.5), d.z + clamp(p.z - d.z, -PZ / 2, PZ / 2)); s.post = { x, y: 0, z, pt: p.id, kind: 'attack', field: true };
-      } else s.post = around(out + (center ? Math.PI : (job ? 0.55 : -0.55) + (home !== side ? 1.6 : 0)), 7);
+      } else s.post = around(out + (center ? Math.PI : (job ? 0.55 : -0.55) * (extra ? 2.7 : 1) + (home !== side ? 1.6 : 0)), extra ? 5.5 : 7);
     });
+  }
+  // Fresh operators land on a base you just took. They fight like the rest, but stop coming back if the base is lost.
+  reinforce(pt) {
+    const want = this.help[this.points[pt].line === 0 ? 'nest' : 'base'], here = this.soldiers.filter(s => s.base === pt && !(s.out && s.dead)), come = []; for (const s of here) s.out = false;
+    for (let k = 0; k < RESERVES.length && here.length + come.length < want; k++) {
+      const id = ROSTER.length + k, old = this.soldiers[id]; if (old && !(old.out && old.dead)) continue;
+      const s = this.soldiers[id] = this.recruit(RESERVES[k], id); s.base = pt; come.push(s);
+    }
+    return come;
   }
   placeAt(s, x, y, z) { s.x = x; s.y = y || groundH(x, z); s.z = z; s.yaw = s.face; s.pitch = 0; s.weapon = WEAPON_IDS.indexOf(CLASSES[s.cls].gun); }
 
@@ -211,7 +231,7 @@ export class Sim {
   }
 
   stepSoldier(s, dt) {
-    if (s.dead) { if (this.time > s.respawnAt) this.respawn(s); return; }
+    if (s.dead) { if (!s.out && this.time > s.respawnAt) this.respawn(s); return; }
     if (this.time - s.lastHurt > 5 && s.hp < s.maxhp) s.hp = Math.min(s.maxhp, s.hp + dt * (s.ctrl != null ? 22 : 9));
     if (s.hp < s.maxhp) for (const p of this.players.values()) if (p.soldier && p.soldier !== s && p.perks.includes('medic') && Math.hypot(p.soldier.x - s.x, p.soldier.z - s.z) < 14) s.hp = Math.min(s.maxhp, s.hp + dt * 14);
     if (s.ctrl != null) return;
@@ -312,7 +332,8 @@ export class Sim {
       this.spawnAcc--;
       const type = this.pickType();
       const open = SIDES.map((_, i) => i).filter(i => this.sideOpen(i) && this.grace[i] <= 0); if (!open.length) return;
-      const hot = this.focus.filter(i => open.includes(i)), siege = open.filter(i => { const p = this.points[pushOf(i, this.fronts[i])]; return p.line === 0 && p.prog > -85 && p.humans; }), side = siege.length && this.rng() < 0.4 ? siege[this.rng() * siege.length | 0] /* a nest under attack calls for help */ : this.surge && hot.length && this.rng() < 0.75 ? hot[this.rng() * hot.length | 0] : open[this.rng() * open.length | 0], S = SIDES[side], reach = REACH[this.fronts[side]];
+      const hot = this.focus.filter(i => open.includes(i)), siege = open.filter(i => { const p = this.points[pushOf(i, this.fronts[i])]; return p.line === 0 && p.prog > -85 && p.humans; }), side = siege.length && this.rng() < 0.4 + 0.1 * (SIDES.length - open.length) ? siege[this.rng() * siege.length | 0] /* a nest under attack calls for help */ : this.surge && hot.length && this.rng() < 0.75 ? hot[this.rng() * hot.length | 0] : open[this.rng() * open.length | 0], S = SIDES[side], reach = REACH[this.fronts[side]];
+      if (this.players.size && this.rng() > AWAY && ![...this.players.values()].some(p => p.soldier && sideOf(p.soldier.x, p.soldier.z) === side)) continue; // nobody is there to fight back, so it comes slower
       for (let k = 0; k < 14; k++) {
         const close = this.rng() < 0.35; // some claw up near the line so the fight never goes quiet
         const d = Math.min(3.62, reach + (close ? 0.3 + this.rng() * 0.6 : 0.9 + this.rng() * 1.1)), u = (this.rng() * 2 - 1) * d * 0.96;
@@ -425,12 +446,13 @@ export class Sim {
   // ---- the front line ------------------------------------------------------------------------
   stepPoints(dt) {
     const live = new Set(); this.fronts.forEach((f, i) => { if (f) live.add(defOf(i, f)).add(pushOf(i, f)); });
+    const burned = this.fronts.filter(f => !f).length;
     for (const p of this.points) {
       p.humans = 0; p.zombies = 0; let zw = 0, pw = 0;
       for (const s of this.soldiers) if (!s.dead && s.y < 4.5 && Math.hypot(s.x - p.x, s.z - p.z) < POINT_RADIUS) { p.humans++; pw += s.ctrl != null && !this.covered(s) ? 3 : 1; }
       for (const z of this.zombies) if (z.y < 4 && Math.hypot(z.x - p.x, z.z - p.z) < POINT_RADIUS) { p.zombies++; zw += ZTYPES[z.type].weight; }
       if (!live.has(p.id)) continue;
-      let v = pw - zw * 0.42; if (p.line === 0 && v > 0) v *= 0.65; // nests take longer to burn out
+      let v = pw - zw * 0.42; if (p.line === 0 && v > 0) v *= NEST_BURN[burned] / (1 + Math.max(0, this.players.size - 1) * 0.25); // nests take longer to burn out, each one longer than the last, and longer still for a bigger squad
       if (!p.humans && !p.zombies) v = p.owner * 0.8;
       v = clamp(v, -4.5, 4.5) * 1.35 * dt;
       p.prog = clamp(p.prog + v, -100, 100);
@@ -453,29 +475,32 @@ export class Sim {
   shift(dir, side, pt) {
     this.grace[side] = dir > 0 ? 10 : 7; const f = this.fronts[side];
     if (f) { const d = this.points[defOf(side, f)], p = this.points[pushOf(side, f)]; if (dir < 0 && d.id !== CENTER) { d.owner = 1; d.prog = 100; } if (dir > 0) { p.owner = -1; p.prog = -100; } }
-    this.assignPosts(); for (const z of this.zombies) if (z.side === side) { z.guard = false; this.pickGoal(z); }
+    if (dir < 0) for (const s of this.soldiers) if (s.base === pt) { s.out = true; if (s.dead) s.respawnAt = Infinity; }
+    const come = dir > 0 ? this.reinforce(pt) : []; this.assignPosts(); for (const z of this.zombies) if (z.side === side) { z.guard = false; this.pickGoal(z); }
+    come.forEach((s, i) => { const P = this.points[pt], [x, z] = this.nav.nearestFree(P.x + (i ? 3 : -3), P.z + (i ? -2 : 2)); this.placeAt(s, x, 0, z); }); if (come.length) this.emit(null, { t: 'help', at: pt, ids: come.map(s => s.id) });
     this.emit(null, { t: 'front', s: side, f, d: dir, at: pt });
   }
   finish(how) {
     if (how !== 'fallen') { this.saved += this.pop.reduce((a, b) => a + b, 0); this.pop.fill(0); } else { this.lost += this.pop.reduce((a, b) => a + b, 0); this.pop.fill(0); }
-    this.over = { how, saved: Math.round(this.saved), lost: Math.round(this.lost), time: Math.round(this.time) };
+    const won = how !== 'fallen'; if (won) this.wins++; this.breakT = MATCH_BREAK;
+    this.over = { how, won, saved: Math.round(this.saved), lost: Math.round(this.lost), time: Math.round(this.time), nests: this.fronts.filter(f => !f).length, n: this.match, wins: this.wins, next: this.deal(), wait: MATCH_BREAK };
     this.sendMeta(); this.emit(null, { t: 'over', ...this.over });
   }
 
   evacuate(dt) {
     // Helicopters lift people out of the center, outer districts first. Overrun districts lose people instead.
     for (let i = 0; i < SIDES.length; i++) { const id = defOf(i, this.fronts[i]), p = this.points[id]; if (p && p.prog < 55 && p.zombies && this.pop[id] > 0) { const d = Math.min(this.pop[id], 30 * dt); this.pop[id] -= d; this.lost += d; } }
-    let rate = 82 * dt;
+    let rate = EVAC_RATE * dt;
     for (let l = 1; l <= 3 && rate > 1e-6; l++) { const ids = POINTS.map((_, i) => i).filter(i => POINTS[i].line === l && this.pop[i] > 0); for (const i of ids) { const d = Math.min(this.pop[i], rate / ids.length); this.pop[i] -= d; this.saved += d; } if (ids.length) rate = 0; }
     if (this.pop.reduce((a, b) => a + b, 0) <= 0.5) this.finish('evacuated');
   }
 
   sendMeta() {
-    this.emit(null, { t: 'meta', pop: this.pop.map(Math.round), focus: this.surge ? this.focus : [], saved: Math.round(this.saved), lost: Math.round(this.lost), surge: this.surge, st: Math.round(this.surgeT), wave: this.wave, pl: [...this.players.values()].map(p => ({ id: p.id, i: p.idx, n: p.name, s: p.soldier ? p.soldier.id : -1, k: p.kills, d: p.deaths, c: p.caps, u: Math.round(p.supply) })) });
+    this.emit(null, { t: 'meta', pop: this.pop.map(Math.round), focus: this.surge ? this.focus : [], saved: Math.round(this.saved), lost: Math.round(this.lost), left: Math.ceil(this.pop.reduce((a, b) => a + b, 0) / EVAC_RATE), surge: this.surge, st: Math.round(this.surgeT), wave: this.wave, pl: [...this.players.values()].map(p => ({ id: p.id, i: p.idx, n: p.name, s: p.soldier ? p.soldier.id : -1, k: p.kills, d: p.deaths, c: p.caps, u: Math.round(p.supply) })) });
   }
 
   step(dt = TICK) {
-    if (this.over) return;
+    if (this.over) { this.breakT -= dt; if (this.breakT <= 0) this.advance(); return; }
     this.time += dt; this.shots = [];
     if (this.timers.length) { const due = this.timers.filter(t => t.at <= this.time); if (due.length) { this.timers = this.timers.filter(t => t.at > this.time); for (const t of due) t.fn(); } }
     this.mutCd -= dt;

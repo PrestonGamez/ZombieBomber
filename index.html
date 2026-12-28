@@ -22,7 +22,7 @@
 <canvas id="map"></canvas>
 
 <div id="hud" hidden>
-  <div id="front"><div id="frontName"></div><div id="pts"></div><div id="wave"></div></div>
+  <div id="front"><div id="frontName"></div><div id="pts"></div><div id="wave"></div><div id="goal"></div></div>
   <div id="civ"><div><b id="savedN">0</b><span>evacuated</span></div><div><b id="riskN">0</b><span>still inside</span></div><div class="bad"><b id="lostN">0</b><span>lost</span></div></div>
   <div id="feed"></div>
   <div id="banner"><b></b><span></span></div>
@@ -32,7 +32,7 @@
   <div id="hint"></div>
 </div>
 
-<div id="maphead" hidden><h2>Recon</h2><p id="mapmsg"></p><div id="mapstrikes"></div><button id="mapback" class="ghost">Back to your soldier</button><button id="mapdrop" class="big" hidden></button></div>
+<div id="maphead" hidden><h2>Recon</h2><p id="mapmsg"></p><p id="mapgoal"></p><div id="mapstrikes"></div><button id="mapback" class="ghost">Back to your soldier</button><button id="mapdrop" class="big" hidden></button></div>
 <div id="air" hidden><div id="airname"></div><div id="airstats"></div><div id="airhelp"></div></div>
 
 <div id="touch" hidden>
@@ -83,7 +83,7 @@
     <button id="quit" class="ghost">Leave mission</button></div>
 </section>
 
-<section id="over" class="screen" hidden><div class="panel"><h2 id="ovt"></h2><p id="ovd"></p><div id="ovs"></div><table id="ovp"></table><button id="again" class="big">Run it again</button><button id="tomenu" class="ghost">Main menu</button></div></section>
+<section id="over" class="screen" hidden><div class="panel"><h2 id="ovt"></h2><p id="ovd"></p><div id="ovs"></div><table id="ovp"></table><p id="ovn"></p><button id="again" class="big">Go now</button><button id="tomenu" class="ghost">Main menu</button></div></section>
 <div id="load"><b>ZombieBomber</b><span>Building the city</span></div>
 <script type="module" src="src/client/main.js"></script>
 </body>

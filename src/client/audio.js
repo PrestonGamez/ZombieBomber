@@ -8,7 +8,12 @@ export class Sound {
     const n = c.sampleRate * 2, b = this.noise = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
     // Night ambience: low wind plus a distant city hum
     const w = c.createBufferSource(); w.buffer = b; w.loop = true; const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 190; const g = c.createGain(); g.gain.value = 0.13; const l = c.createOscillator(), lg = c.createGain(); l.frequency.value = 0.09; lg.gain.value = 0.05; l.connect(lg).connect(g.gain); l.start(); w.connect(f).connect(g).connect(this.out); w.start();
-    const o = c.createOscillator(), og = c.createGain(); o.type = 'sine'; o.frequency.value = 46; og.gain.value = 0.05; o.connect(og).connect(this.out); o.start();
+    const o = c.createOscillator(), og = c.createGain(); o.type = 'sine'; o.frequency.value = 46; og.gain.value = 0.05; o.connect(og).connect(this.out); o.start(); if (this.sky) this.weather(this.sky);
+  }
+  // What the weather sounds like, under everything else.
+  weather(kind) {
+    this.sky = kind; if (!this.ctx) return; const c = this.ctx; this.skyG?.gain.setTargetAtTime(0, c.currentTime, 0.4); this.skyS?.stop(c.currentTime + 3); this.skyG = this.skyS = null; const K = { rain: ['highpass', 1500, 0.035], snow: ['bandpass', 420, 0.1], dust: ['bandpass', 300, 0.09] }[kind]; if (!K) return;
+    const s = this.skyS = c.createBufferSource(), f = c.createBiquadFilter(), g = this.skyG = c.createGain(); s.buffer = this.noise; s.loop = true; f.type = K[0]; f.frequency.value = K[1]; g.gain.value = 0; g.gain.setTargetAtTime(K[2], c.currentTime, 0.8); s.connect(f).connect(g).connect(this.out); s.start();
   }
   setVolume(v) { this.vol = v; if (this.out) this.out.gain.value = v; }
   // Your drone's rotors: one steady hum that follows the throttle. v 0 turns it off.

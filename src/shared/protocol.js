@@ -1,5 +1,5 @@
 // Compact binary world snapshots. About 1.5 KB with a full horde.
-import { ROSTER, POINTS } from './config.js';
+import { POINTS } from './config.js';
 
 const q = a => Math.round(((a % 6.283185 + 6.283185) % 6.283185) / 6.283185 * 255) & 255;
 const buf = new ArrayBuffer(8192);
@@ -10,6 +10,7 @@ export function encodeSnapshot(s) {
   dv.setUint32(o, s.time * 1000); o += 4;
   dv.setUint8(o++, s.fronts.reduce((a, f, i) => a | f << i * 2, 0)); // two bits a side
   for (const p of s.points) { dv.setInt8(o++, Math.round(p.prog)); dv.setInt8(o++, p.owner); dv.setUint8(o++, Math.min(255, p.humans)); dv.setUint8(o++, Math.min(255, p.zombies)); }
+  dv.setUint8(o++, s.soldiers.length);
   for (const a of s.soldiers) {
     dv.setUint8(o++, a.ctrl == null ? 0 : a.ctrlIdx + 1);
     dv.setUint8(o++, a.dead ? 0 : Math.max(1, Math.round(a.hp / a.maxhp * 255)));
@@ -32,7 +33,8 @@ export function decodeSnapshot(ab) {
   const s = { time: d.getUint32(0) / 1000, fronts: [0, 1, 2, 3].map(i => d.getUint8(4) >> i * 2 & 3), points: [], soldiers: [], zombies: [] };
   o = 5;
   for (let i = 0; i < POINTS.length; i++, o += 4) s.points.push({ prog: d.getInt8(o), owner: d.getInt8(o + 1), humans: d.getUint8(o + 2), zombies: d.getUint8(o + 3) });
-  for (let i = 0; i < ROSTER.length; i++, o += 12) s.soldiers.push({
+  const men = d.getUint8(o++);
+  for (let i = 0; i < men; i++, o += 12) s.soldiers.push({
     id: i, ctrl: d.getUint8(o) - 1, hp: d.getUint8(o + 1) / 255, flags: d.getUint8(o + 2), weapon: d.getUint8(o + 3),
     x: d.getInt16(o + 4) / 100, y: d.getInt16(o + 6) / 100, z: d.getInt16(o + 8) / 100, yaw: d.getUint8(o + 10) / 255 * 6.283185, pitch: d.getInt8(o + 11) / 80,
   });
